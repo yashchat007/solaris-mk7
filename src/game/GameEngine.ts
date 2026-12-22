@@ -1421,6 +1421,7 @@ export class GameEngine {
           if (this.score > this.bestScore) this.bestScore = this.score;
           this.showBanner(`LOW PASS +${150 * this.combo}`, 1.25);
           this.audio.playUnderpass();
+          this.checkSuitEvolution();
         }
         br.underpassEligible = false;
       }

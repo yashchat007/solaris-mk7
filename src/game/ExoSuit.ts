@@ -1807,6 +1807,8 @@ export class ExoSuit {
       this.mk9Group.visible = false;
       this.mk12Group.visible = true;
     }
+    this.primaryMat.needsUpdate = true;
+    this.secondaryMat.needsUpdate = true;
   }
 
   public triggerEvolutionFlash(): void {
