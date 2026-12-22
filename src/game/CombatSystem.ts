@@ -1318,7 +1318,13 @@ export class CombatSystem {
     this.callbacks.onShake(0.75);
   }
 
-  public applyUnibeam(dt: number, origin: THREE.Vector3, dir: THREE.Vector3): void {
+  public applyUnibeam(
+    dt: number,
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    camOrigin?: THREE.Vector3,
+    camDir?: THREE.Vector3
+  ): void {
     for (let i = 0; i < this.enemies.length; i++) {
       if (this.enemies[i].ultTickCooldown > 0) {
         this.enemies[i].ultTickCooldown -= dt;
@@ -1330,19 +1336,30 @@ export class CombatSystem {
       }
     }
 
-    const isHitByBeam = (pt: THREE.Vector3, radius: number): boolean => {
-      this.scratchA.subVectors(pt, origin);
-      const along = this.scratchA.dot(dir);
-      if (along < 0 || along > 280) return false;
-      this.scratchB.copy(origin).addScaledVector(dir, along);
+    const hitRay = (
+      rayOrig: THREE.Vector3,
+      rayDir: THREE.Vector3,
+      pt: THREE.Vector3,
+      radius: number
+    ): boolean => {
+      this.scratchA.subVectors(pt, rayOrig);
+      const along = this.scratchA.dot(rayDir);
+      if (along < 0 || along > 340) return false;
+      this.scratchB.copy(rayOrig).addScaledVector(rayDir, along);
       return this.scratchB.distanceToSquared(pt) <= radius * radius;
+    };
+
+    const isHitByBeam = (pt: THREE.Vector3, radius: number): boolean => {
+      if (hitRay(origin, dir, pt, radius)) return true;
+      if (camOrigin && camDir && hitRay(camOrigin, camDir, pt, radius)) return true;
+      return false;
     };
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.active || e.ultTickCooldown > 0) continue;
-      if (isHitByBeam(e.pos, e.hitRadius + 3.4)) {
-        e.ultTickCooldown = 0.11;
+      if (isHitByBeam(e.pos, e.hitRadius + 6.2)) {
+        e.ultTickCooldown = 0.10;
         this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 12, 4.8, 3.9, 1.9);
         this.damageEnemy(e, e.pos, 4, false);
       }
@@ -1352,7 +1369,7 @@ export class CombatSystem {
       for (let i = 0; i < this.boss.turbines.length; i++) {
         const t = this.boss.turbines[i];
         if (!t.alive || this.turbineUltCooldowns[i] > 0) continue;
-        if (isHitByBeam(t.worldPos, 6.2)) {
+        if (isHitByBeam(t.worldPos, 7.8)) {
           this.turbineUltCooldowns[i] = 0.14;
           this.callbacks.onHitMarker();
           this.spawnImpactSparks(t.worldPos.x, t.worldPos.y, t.worldPos.z, 14, 4.8, 3.1, 0.9);
@@ -1366,7 +1383,7 @@ export class CombatSystem {
     for (let i = 0; i < this.enemyBolts.length; i++) {
       const b = this.enemyBolts[i];
       if (!b.active) continue;
-      if (isHitByBeam(b.pos, 4.5)) {
+      if (isHitByBeam(b.pos, 6.0)) {
         b.active = false;
         this.enemyBoltInst.setMatrixAt(i, ZERO_SCALE);
         this.spawnImpactSparks(b.pos.x, b.pos.y, b.pos.z, 5, 4.8, 3.6, 1.4);

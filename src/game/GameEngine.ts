@@ -819,9 +819,9 @@ export class GameEngine {
   private checkSuitEvolution(): void {
     if (this.phase !== 'playing') return;
     let nextTier: SuitTier = this.suitTier;
-    if (this.suitTier === 1 && (this.score >= 1500 || this.bossKills >= 1)) {
+    if (this.suitTier === 1 && (this.score >= 15000 || this.bossKills >= 1)) {
       nextTier = 2;
-    } else if (this.suitTier === 2 && (this.score >= 8500 || this.bossKills >= 2)) {
+    } else if (this.suitTier === 2 && (this.score >= 45000 || this.bossKills >= 2)) {
       nextTier = 3;
     }
 
@@ -1428,7 +1428,7 @@ export class GameEngine {
     }
 
     // Dynamic G-force camera: brief ignition pull-back, subtle speed-scaled micro-buffet, climb/dive pitch anticipation, clean roll
-    const ultCamOffsetX = this.ultActive ? Math.sin(ultProgress * Math.PI) * 3.2 : 0;
+    const ultCamOffsetX = this.ultActive && this.ultTier !== 3 ? Math.sin(ultProgress * Math.PI) * 3.2 : 0;
     const speedNorm = THREE.MathUtils.clamp(this.forwardSpeed / 196, 0, 1);
     const buffetAmp = (0.012 + speedNorm * 0.022 + (this.afterburnerActive ? 0.018 : 0));
     const camBuffetX = Math.sin(this.elapsed * 19.7) * buffetAmp;
@@ -1506,7 +1506,13 @@ export class GameEngine {
       } else if (this.ultTier === 3) {
         this.suit.aimUnibeamAt(this.aimPoint);
         this.suit.getUnibeamRay(this.beamOriginL, this.beamDirL);
-        this.combat.applyUnibeam(dt, this.beamOriginL, this.beamDirL);
+        this.combat.applyUnibeam(
+          dt,
+          this.beamOriginL,
+          this.beamDirL,
+          this.raycaster.ray.origin,
+          this.raycaster.ray.direction
+        );
       }
     }
 
