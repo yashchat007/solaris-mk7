@@ -19,17 +19,20 @@ import {
   MAX_ALT_Y,
   MIN_ALT_Y,
   PilotGrade,
+  SUIT_TIER_NAMES,
+  SUIT_ULT_NAMES,
+  SuitTier,
   ThreatDirections,
   TUNNEL_CENTER_Y,
 } from './types';
 
 const LAUNCH_DURATION = 2.0;
-const ULT_DURATION = 1.5;
-const MISSILE_REACTOR_COST = 9;
+const MISSILE_REACTOR_COST = 8;
 const DAMAGE_IFRAMES = 0.45;
 const BARREL_ROLL_DURATION = 0.38;
 const BARREL_ROLL_IFRAMES = 0.35;
-const BARREL_ROLL_COOLDOWN = 1.6;
+const BARREL_ROLL_COOLDOWN_BASE = 1.6;
+const BARREL_ROLL_COOLDOWN_MK9 = 1.15;
 const DOUBLE_TAP_WINDOW_MS = 260;
 const GAMEOVER_INPUT_GRACE = 0.55;
 const BAY_ENV_INTENSITY = 0.16;
@@ -160,6 +163,13 @@ export class GameEngine {
   private ultCharge = 0;
   private ultActive = false;
   private ultTime = 0;
+  private ultDuration = 1.5;
+  private ultTier: SuitTier = 1;
+  private empNovaDetonated = false;
+
+  // In-run suit evolution state (never persisted to localStorage)
+  private suitTier: SuitTier = 1;
+  private bossKills = 0;
 
   private score = 0;
   private bestScore = 0;
@@ -294,13 +304,14 @@ export class GameEngine {
         if (this.score > this.bestScore) {
           this.bestScore = this.score;
         }
+        this.checkSuitEvolution();
       },
       onUltCharge: (amount) => {
         if (!this.ultActive) {
           const prev = this.ultCharge;
           this.ultCharge = Math.min(100, this.ultCharge + amount);
           if (prev < 100 && this.ultCharge >= 100) {
-            this.showBanner('TWIN SWEEP READY — PRESS Q', 1.8);
+            this.showBanner(`${SUIT_ULT_NAMES[this.suitTier]} READY — PRESS Q`, 1.8);
           }
         }
       },
@@ -318,6 +329,10 @@ export class GameEngine {
       onBanner: (text, duration) => this.showBanner(text, duration),
       onBossAlertAudio: () => this.audio.playBossAlert(),
       onBossBeamAudio: () => this.audio.playBossBeam(),
+      onBossKill: () => {
+        this.bossKills++;
+        this.checkSuitEvolution();
+      },
       onShake: (amount) => {
         this.shakeTrauma = Math.min(1, this.shakeTrauma + amount);
       },
@@ -332,12 +347,16 @@ export class GameEngine {
 
     this.hudState = {
       phase: 'start',
+      suitTier: 1,
+      suitTierLabel: SUIT_TIER_NAMES[1],
+      ultName: SUIT_ULT_NAMES[1],
       speedKmh: 0,
       altitudeM: TUNNEL_CENTER_Y,
       armor: 100,
       reactor: 100,
       ultCharge: 0,
       ultActive: false,
+      unibeamActive: false,
       score: 0,
       bestScore: this.bestScore,
       combo: 1,
@@ -349,6 +368,10 @@ export class GameEngine {
       overheated: false,
       missileScanning: false,
       missileLocks: [
+        { active: false, x: 0, y: 0 },
+        { active: false, x: 0, y: 0 },
+        { active: false, x: 0, y: 0 },
+        { active: false, x: 0, y: 0 },
         { active: false, x: 0, y: 0 },
         { active: false, x: 0, y: 0 },
         { active: false, x: 0, y: 0 },
@@ -686,7 +709,10 @@ export class GameEngine {
     this.rightMouseDown = false;
     this.missileScanning = false;
     this.missileLocks.length = 0;
-    this.pendingMissiles.length = 0;
+    if (this.pendingMissiles.length > 0) {
+      this.reactor = Math.min(100, this.reactor + this.pendingMissiles.length * MISSILE_REACTOR_COST);
+      this.pendingMissiles.length = 0;
+    }
     this.keys.clear();
     this.audio.setPaused(true);
   }
@@ -771,6 +797,12 @@ export class GameEngine {
     this.ultCharge = 0;
     this.ultActive = false;
     this.ultTime = 0;
+    this.ultDuration = 1.5;
+    this.ultTier = 1;
+    this.empNovaDetonated = false;
+    this.suitTier = 1;
+    this.bossKills = 0;
+    this.suit?.setTier(1);
     this.score = 0;
     this.combo = 1;
     this.comboTimer = 0;
@@ -784,18 +816,50 @@ export class GameEngine {
     this.bannerTimer = 0;
   }
 
+  private checkSuitEvolution(): void {
+    if (this.phase !== 'playing') return;
+    let nextTier: SuitTier = this.suitTier;
+    if (this.suitTier === 1 && (this.score >= 1500 || this.bossKills >= 1)) {
+      nextTier = 2;
+    } else if (this.suitTier === 2 && (this.score >= 8500 || this.bossKills >= 2)) {
+      nextTier = 3;
+    }
+
+    if (nextTier !== this.suitTier) {
+      this.suitTier = nextTier;
+      this.suit.setTier(nextTier);
+      this.suit.triggerEvolutionFlash();
+      this.armor = Math.min(100, this.armor + 25);
+      this.audio.playSuitEvolution();
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.36);
+      this.showBanner(`SUIT UPGRADE: ${SUIT_TIER_NAMES[nextTier]}`, 2.4);
+    }
+  }
+
   private tryActivateUltimate(): void {
     if (this.ultActive || this.ultCharge < 100) return;
     this.audio.unlock();
     this.ultActive = true;
     this.ultTime = 0;
+    this.ultTier = this.suitTier;
+    this.ultDuration = this.ultTier === 3 ? 2.0 : this.ultTier === 2 ? 1.35 : 1.5;
+    this.empNovaDetonated = false;
     this.ultCharge = 0;
     this.missileScanning = false;
     this.missileLocks.length = 0;
     this.pendingMissiles.length = 0;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
-    this.audio.playUltimateSweep();
-    this.showBanner('TWIN SWEEP ENGAGED', 1.5);
+
+    if (this.ultTier === 3) {
+      this.audio.playUnibeam();
+      this.showBanner('UNIBEAM OVERDRIVE', 2.0);
+    } else if (this.ultTier === 2) {
+      this.audio.playEmpNova();
+      this.showBanner('EMP ORBITAL NOVA', 1.5);
+    } else {
+      this.audio.playUltimateSweep();
+      this.showBanner('TWIN SWEEP ENGAGED', 1.5);
+    }
   }
 
   private releaseMissileSalvo(): void {
@@ -835,15 +899,16 @@ export class GameEngine {
     this.suit.triggerPodRecoil(next.side);
 
     // Stage-1 softer outward/upward pod ejection coast before motor ignition
+    const arcBoost = this.suitTier === 3 ? 1.35 : 1.0;
     this.missileLaunchVel.set(
-      sideSign * (15 + next.tier * 7),
-      12 + next.tier * 6,
+      sideSign * (15 + next.tier * 6) * arcBoost,
+      (12 + next.tier * 5) * arcBoost,
       -34
     );
-    this.combat.fireHomingMissile(this.podOrigin, this.missileLaunchVel, next.target);
+    this.combat.fireHomingMissile(this.podOrigin, this.missileLaunchVel, next.target, this.suitTier);
     this.audio.playMissileLaunch(1);
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.085);
-    this.pendingMissileTimer = 0.07;
+    this.pendingMissileTimer = this.suitTier === 3 ? 0.055 : 0.07;
   }
 
   private showBanner(text: string, duration: number): void {
@@ -869,7 +934,7 @@ export class GameEngine {
     if (this.ultActive || this.barrelRollTimer > 0 || this.barrelRollCooldown > 0) return;
     this.barrelRollDir = dir >= 0 ? 1 : -1;
     this.barrelRollTimer = BARREL_ROLL_DURATION;
-    this.barrelRollCooldown = BARREL_ROLL_COOLDOWN;
+    this.barrelRollCooldown = this.suitTier >= 2 ? BARREL_ROLL_COOLDOWN_MK9 : BARREL_ROLL_COOLDOWN_BASE;
     this.damageInvulnTimer = Math.max(this.damageInvulnTimer, BARREL_ROLL_IFRAMES);
     this.vx = this.barrelRollDir * 82;
     this.audio.playBarrelRoll();
@@ -998,12 +1063,16 @@ export class GameEngine {
     const bossStatus = this.combat.getBossStatus();
 
     this.hudState.phase = this.phase;
-    this.hudState.speedKmh = this.forwardSpeed * 5.2 + (this.afterburnerActive ? 460 : 0);
+    this.hudState.suitTier = this.suitTier;
+    this.hudState.suitTierLabel = SUIT_TIER_NAMES[this.suitTier];
+    this.hudState.ultName = SUIT_ULT_NAMES[this.suitTier];
+    this.hudState.speedKmh = this.forwardSpeed * 5.2 + (this.afterburnerActive ? 140 : 0);
     this.hudState.altitudeM = Math.max(0, this.playerPos.y);
     this.hudState.armor = this.armor;
     this.hudState.reactor = this.reactor;
-    this.hudState.ultCharge = this.ultActive ? (1 - this.ultTime / ULT_DURATION) * 100 : this.ultCharge;
+    this.hudState.ultCharge = this.ultActive ? (1 - this.ultTime / Math.max(0.1, this.ultDuration)) * 100 : this.ultCharge;
     this.hudState.ultActive = this.ultActive;
+    this.hudState.unibeamActive = this.ultActive && this.ultTier === 3;
     this.hudState.score = this.score;
     this.hudState.bestScore = this.bestScore;
     this.hudState.combo = this.combo;
@@ -1027,8 +1096,9 @@ export class GameEngine {
     this.hudState.bannerText = this.bannerText;
     this.hudState.bannerAlpha = bannerAlpha;
     this.hudState.muted = this.audio.isMuted();
+    const rollCdMax = this.suitTier >= 2 ? BARREL_ROLL_COOLDOWN_MK9 : BARREL_ROLL_COOLDOWN_BASE;
     this.hudState.rollReady = this.barrelRollCooldown <= 0 && this.barrelRollTimer <= 0;
-    this.hudState.rollCooldownRatio = THREE.MathUtils.clamp(this.barrelRollCooldown / BARREL_ROLL_COOLDOWN, 0, 1);
+    this.hudState.rollCooldownRatio = THREE.MathUtils.clamp(this.barrelRollCooldown / rollCdMax, 0, 1);
 
     this.combat.getThreats(this.threatsScratch);
     this.hudState.threatLeft = this.threatsScratch.left;
@@ -1152,10 +1222,21 @@ export class GameEngine {
 
     if (this.ultActive) {
       this.ultTime += dt;
-      ultProgress = Math.min(1, this.ultTime / ULT_DURATION);
-      timeScale = 0.32;
-      this.shakeTrauma = Math.max(this.shakeTrauma, 0.28);
-      if (this.ultTime >= ULT_DURATION) {
+      ultProgress = Math.min(1, this.ultTime / Math.max(0.1, this.ultDuration));
+      if (this.ultTier === 1) {
+        timeScale = 0.32;
+        this.shakeTrauma = Math.max(this.shakeTrauma, 0.28);
+      } else if (this.ultTier === 2) {
+        timeScale = 0.45;
+        if (!this.empNovaDetonated && ultProgress >= 0.3) {
+          this.empNovaDetonated = true;
+          this.combat.triggerEmpNova(this.playerPos);
+        }
+      } else {
+        timeScale = 0.55;
+        this.shakeTrauma = Math.max(this.shakeTrauma, 0.42);
+      }
+      if (this.ultTime >= this.ultDuration) {
         this.ultActive = false;
         ultProgress = 0;
       }
@@ -1180,16 +1261,17 @@ export class GameEngine {
     if (this.settings.invertY) moveY = -moveY;
 
     const shiftHeld = !this.ultActive && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
+    const rechargeRate = this.suitTier === 3 ? 32 : 22;
     if (shiftHeld && !this.overheated && this.reactor > 1) {
       this.afterburnerActive = true;
-      this.reactor = Math.max(0, this.reactor - 28 * dt);
+      this.reactor = Math.max(0, this.reactor - 24 * dt);
       if (this.reactor <= 0) {
         this.overheated = true;
         this.afterburnerActive = false;
       }
     } else {
       this.afterburnerActive = false;
-      this.reactor = Math.min(100, this.reactor + 22 * dt);
+      this.reactor = Math.min(100, this.reactor + rechargeRate * dt);
       if (this.overheated && this.reactor >= 24) {
         this.overheated = false;
       }
@@ -1197,12 +1279,12 @@ export class GameEngine {
 
     if (this.afterburnerActive && !this.prevAfterburner && this.sonicBoomCooldown <= 0) {
       this.audio.playSonicBoom();
-      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
-      this.boostKickZ = 1.65;
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.16);
+      this.boostKickZ = 1.15;
       this.sonicBoomCooldown = 0.7;
     }
     this.prevAfterburner = this.afterburnerActive;
-    this.boostKickZ = THREE.MathUtils.lerp(this.boostKickZ, 0, Math.min(1, dt * 4.8));
+    this.boostKickZ = THREE.MathUtils.lerp(this.boostKickZ, 0, Math.min(1, dt * 4.5));
 
     // Low-hull restrained warning chime (< 30% armor)
     if (this.armor > 0 && this.armor < 30) {
@@ -1236,11 +1318,15 @@ export class GameEngine {
     this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.vy * dt, MIN_ALT_Y, MAX_ALT_Y);
     this.playerPos.z = THREE.MathUtils.lerp(this.playerPos.z, this.afterburnerActive ? -2.2 : 0, dt * 5);
 
-    const targetForward = this.ultActive ? 30 : this.afterburnerActive ? 196 : 74;
-    this.forwardSpeed = THREE.MathUtils.lerp(this.forwardSpeed, targetForward, Math.min(1, dt * 4.8));
+    // Balanced cruise & controllable Shift boost (~1.58x cruise, FOV 65 -> 76, smooth ramp)
+    const tierSpeedMult = this.suitTier >= 2 ? 1.1 : 1.0;
+    const cruiseSpeed = 82 * tierSpeedMult;
+    const boostSpeed = cruiseSpeed * 1.58;
+    const targetForward = this.ultActive ? 34 : this.afterburnerActive ? boostSpeed : cruiseSpeed;
+    this.forwardSpeed = THREE.MathUtils.lerp(this.forwardSpeed, targetForward, Math.min(1, dt * 3.4));
 
-    const targetFov = this.ultActive ? 76 : this.afterburnerActive ? 86 : 65;
-    this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, Math.min(1, dt * 5.8));
+    const targetFov = this.ultActive ? (this.ultTier === 3 ? 72 : 76) : this.afterburnerActive ? 76 : 65;
+    this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, Math.min(1, dt * 4.2));
     this.camera.fov = this.currentFov;
     this.camera.updateProjectionMatrix();
 
@@ -1259,7 +1345,8 @@ export class GameEngine {
       this.mouseNdcX,
       this.mouseNdcY,
       ay,
-      barrelRollAngle
+      barrelRollAngle,
+      this.ultTier
     );
     this.env.update(worldDt, this.forwardSpeed);
     if (this.tunnel.group.visible) {
@@ -1369,20 +1456,27 @@ export class GameEngine {
     this.smoothCamRoll += (targetCamRoll - this.smoothCamRoll) * Math.min(1, dt * 7.5);
     this.camera.rotateZ(this.smoothCamRoll);
 
-    const wantMissileScan = !this.ultActive && (this.rightMouseDown || this.keys.has('KeyE'));
+    // Automatic lock-on targeting reserved strictly for E (decoupled from Right-Click)
+    const wantMissileScan = !this.ultActive && this.keys.has('KeyE');
+    const tierMaxLocks = this.suitTier === 3 ? 8 : this.suitTier === 2 ? 6 : 4;
     if (wantMissileScan && this.reactor >= MISSILE_REACTOR_COST) {
       if (!this.missileScanning) {
         this.missileScanning = true;
         this.missileScanTimer = 0;
       }
       this.missileScanTimer -= dt;
-      const maxLocks = Math.min(4, Math.floor(this.reactor / MISSILE_REACTOR_COST));
+      const maxLocks = Math.min(tierMaxLocks, Math.floor(this.reactor / MISSILE_REACTOR_COST));
       if (this.missileScanTimer <= 0 && this.missileLocks.length < maxLocks) {
-        const nextLock = this.combat.acquireNextMissileLock(this.camera, this.missileLocks);
+        const nextLock = this.combat.acquireNextMissileLock(
+          this.camera,
+          this.missileLocks,
+          tierMaxLocks,
+          this.suitTier === 3
+        );
         if (nextLock) {
           this.missileLocks.push(nextLock);
-          this.audio.playMissileLock(this.missileLocks.length - 1);
-          this.missileScanTimer = 0.15;
+          this.audio.playMissileLock(Math.min(3, this.missileLocks.length - 1));
+          this.missileScanTimer = this.suitTier === 3 ? 0.11 : 0.14;
         } else {
           this.missileScanTimer = 0.08;
         }
@@ -1398,24 +1492,22 @@ export class GameEngine {
       }
     }
 
-    this.processPendingMissiles(dt);
+    // Manual 3D mouse crosshair ray (zero auto-aim snap for Left-Click / Space blasters)
+    this.pointerVec.set(this.mouseNdcX, this.mouseNdcY);
+    this.raycaster.setFromCamera(this.pointerVec, this.camera);
+    this.combat.getCrosshairAimPoint(this.raycaster.ray.origin, this.raycaster.ray.direction, this.aimPoint);
 
     if (this.ultActive) {
       this.suit.root.updateMatrixWorld(true);
-      this.suit.getUltBeamRays(this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
-      this.combat.applyUltimateSweep(worldDt, this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
+      if (this.ultTier === 1) {
+        this.suit.getUltBeamRays(this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
+        this.combat.applyUltimateSweep(worldDt, this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
+      } else if (this.ultTier === 3) {
+        this.suit.aimUnibeamAt(this.aimPoint);
+        this.suit.getUnibeamRay(this.beamOriginL, this.beamDirL);
+        this.combat.applyUnibeam(dt, this.beamOriginL, this.beamDirL);
+      }
     }
-
-    this.pointerVec.set(this.mouseNdcX, this.mouseNdcY);
-    this.raycaster.setFromCamera(this.pointerVec, this.camera);
-    const lockInfo = this.combat.findAimLock(
-      this.raycaster.ray.origin,
-      this.raycaster.ray.direction,
-      this.camera,
-      this.width,
-      this.height,
-      this.aimPoint
-    );
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     const firing = !this.ultActive && (this.mouseDown || this.keys.has('Space'));
@@ -1424,7 +1516,8 @@ export class GameEngine {
       this.nextPalm = side === 'left' ? 'right' : 'left';
       this.suit.getPalmWorldPosition(side, this.palmOrigin);
       this.suit.triggerFireRecoil(side);
-      this.combat.firePlayerBolt(this.palmOrigin, this.aimPoint);
+      const pierceCount = this.suitTier === 3 ? 2 : 0;
+      this.combat.firePlayerBolt(this.palmOrigin, this.aimPoint, pierceCount);
       this.shotsFired++;
       this.audio.playRepulsor();
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.045);
@@ -1432,9 +1525,9 @@ export class GameEngine {
     }
 
     this.combat.update(worldDt, this.playerPos, true, this.camera.quaternion, this.vx, this.vy);
-    this.audio.updateEngine(Math.min(1, this.forwardSpeed / 180), this.afterburnerActive, true);
+    this.audio.updateEngine(Math.min(1, this.forwardSpeed / 150), this.afterburnerActive, true);
 
-    return lockInfo;
+    return { locked: false, screenX: 0, screenY: 0 };
   }
 
   public dispose(): void {

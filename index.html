@@ -30,13 +30,17 @@
   <body>
     <canvas id="game-canvas"></canvas>
 
+    <div id="speed-lines" class="speed-lines" aria-hidden="true"></div>
     <div id="damage-vignette"></div>
 
     <div id="hud" class="hud hidden">
       <div class="hud-top">
-        <div class="hud-chip hud-metric">
-          <span class="label">SCORE</span>
-          <span id="hud-score" class="value tabular">000000</span>
+        <div class="hud-left-top">
+          <div class="hud-chip hud-metric">
+            <span class="label">SCORE</span>
+            <span id="hud-score" class="value tabular">000000</span>
+          </div>
+          <div id="hud-tier-badge" class="tier-badge tier-1">MK-VII</div>
         </div>
 
         <div class="hud-compass">
@@ -167,6 +171,10 @@
       <div id="missile-lock-1" class="missile-diamond"><span class="tabular">02</span></div>
       <div id="missile-lock-2" class="missile-diamond"><span class="tabular">03</span></div>
       <div id="missile-lock-3" class="missile-diamond"><span class="tabular">04</span></div>
+      <div id="missile-lock-4" class="missile-diamond"><span class="tabular">05</span></div>
+      <div id="missile-lock-5" class="missile-diamond"><span class="tabular">06</span></div>
+      <div id="missile-lock-6" class="missile-diamond"><span class="tabular">07</span></div>
+      <div id="missile-lock-7" class="missile-diamond"><span class="tabular">08</span></div>
     </div>
 
     <div id="start-overlay" class="start-overlay">
@@ -191,8 +199,8 @@
             <span class="group-title">COMBAT</span>
             <div class="group-items">
               <span class="ctrl-item"><kbd>LMB / SPACE</kbd> Blasters</span>
-              <span class="ctrl-item"><kbd>RMB / E</kbd> Salvo Lock</span>
-              <span class="ctrl-item"><kbd>Q</kbd> Twin Sweep</span>
+              <span class="ctrl-item"><kbd>E</kbd> Salvo Lock</span>
+              <span class="ctrl-item"><kbd>Q</kbd> Suit Ultimate</span>
             </div>
           </div>
           <div class="legend-divider" aria-hidden="true"></div>

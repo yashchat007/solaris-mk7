@@ -6,6 +6,20 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type PilotGrade = 'S' | 'A' | 'B' | 'C';
 
+export type SuitTier = 1 | 2 | 3;
+
+export const SUIT_TIER_NAMES: Record<SuitTier, string> = {
+  1: 'MK-VII',
+  2: 'MK-IX',
+  3: 'MK-XII',
+};
+
+export const SUIT_ULT_NAMES: Record<SuitTier, string> = {
+  1: 'TWIN SWEEP',
+  2: 'EMP NOVA',
+  3: 'UNIBEAM',
+};
+
 export interface GameSettings {
   masterVolume: number;
   sfxVolume: number;
@@ -36,12 +50,16 @@ export interface ThreatDirections {
 
 export interface HudState {
   phase: GamePhase;
+  suitTier: SuitTier;
+  suitTierLabel: string;
+  ultName: string;
   speedKmh: number;
   altitudeM: number;
   armor: number;
   reactor: number;
   ultCharge: number; // 0..100
   ultActive: boolean;
+  unibeamActive: boolean;
   score: number;
   bestScore: number;
   combo: number;

@@ -295,6 +295,7 @@ export class BossCarrier {
   private beamState: 'idle' | 'charging' | 'firing' = 'idle';
   private beamTimer = 4.5;
   private beamSweepDir = 1;
+  private stunTimer = 0;
 
   constructor(scene: THREE.Scene, callbacks: BossCallbacks) {
     this.callbacks = callbacks;
@@ -793,6 +794,7 @@ export class BossCarrier {
     this.phase2 = false;
     this.beamState = 'idle';
     this.beamTimer = 4.5;
+    this.stunTimer = 0;
     this.broadsideBeam.visible = false;
     this.broadsideChargeOrb.visible = false;
     this.group.visible = false;
@@ -811,6 +813,7 @@ export class BossCarrier {
     this.phase2 = false;
     this.beamState = 'idle';
     this.beamTimer = 4.2;
+    this.stunTimer = 0;
     this.broadsideBeam.visible = false;
     this.broadsideChargeOrb.visible = false;
 
@@ -891,6 +894,15 @@ export class BossCarrier {
       return true;
     }
     return false;
+  }
+
+  public stun(duration: number): void {
+    if (this.active && !this.dying) {
+      this.stunTimer = Math.max(this.stunTimer, duration);
+      this.beamState = 'idle';
+      this.broadsideBeam.visible = false;
+      this.broadsideChargeOrb.visible = false;
+    }
   }
 
   public isBroadsideFiring(): boolean {
@@ -978,10 +990,15 @@ export class BossCarrier {
     this.group.updateMatrixWorld(true);
     this.updateTurbineWorldPositions();
 
+    const stunned = this.stunTimer > 0;
+    if (stunned) {
+      this.stunTimer = Math.max(0, this.stunTimer - dt);
+    }
+
     for (let i = 0; i < this.turbines.length; i++) {
       const t = this.turbines[i];
       if (t.alive) {
-        t.rotor.rotation.y += dt * 15;
+        t.rotor.rotation.y += dt * (stunned ? 3.5 : 15);
         const pulse = 0.9 + Math.sin(this.phase * 14 + i * 1.5) * 0.14;
         t.plume.scale.set(1, pulse, 1);
 
@@ -991,6 +1008,11 @@ export class BossCarrier {
           t.housingMat.emissive.setRGB(1.0 * f, 0.7 * f, 0.3 * f);
           t.housingMat.emissiveIntensity = 3.2 * f;
           t.coreMat.color.setRGB(4.8, 3.6, 2.2);
+        } else if (stunned) {
+          const empFlick = 0.6 + 0.4 * Math.sin(this.phase * 38 + i * 2.1);
+          t.housingMat.emissive.setRGB(0.22 * empFlick, 0.74 * empFlick, 1.0 * empFlick);
+          t.housingMat.emissiveIntensity = 1.65 * empFlick;
+          t.coreMat.color.setRGB(0.85 * empFlick, 2.85 * empFlick, 4.5 * empFlick);
         } else {
           t.housingMat.emissiveIntensity = 0;
           const dmgRatio = t.hp / t.maxHp;
@@ -1005,7 +1027,7 @@ export class BossCarrier {
       }
     }
 
-    if (activeCombat && this.entryProgress > 0.72) {
+    if (activeCombat && !stunned && this.entryProgress > 0.72) {
       for (let i = 0; i < this.turrets.length; i++) {
         this.turrets[i].lookAt(playerPos);
       }

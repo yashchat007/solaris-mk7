@@ -1,4 +1,4 @@
-import { GameSettings, GraphicsQuality, HudState, LeaderboardEntry } from './types';
+import { GameSettings, GraphicsQuality, HudState, LeaderboardEntry, SuitTier } from './types';
 
 const ARC_LEN = 315;
 const ULT_ARC_LEN = 212;
@@ -18,9 +18,11 @@ export class HudController {
   private readonly gameOverOverlay = document.getElementById('gameover-overlay')!;
   private readonly webglErrorOverlay = document.getElementById('webgl-error-overlay')!;
   private readonly webglErrorMsg = document.getElementById('webgl-error-msg')!;
+  private readonly speedLinesEl = document.getElementById('speed-lines')!;
   private readonly damageVignette = document.getElementById('damage-vignette')!;
 
   private readonly scoreEl = document.getElementById('hud-score')!;
+  private readonly tierBadgeEl = document.getElementById('hud-tier-badge')!;
   private readonly waveEl = document.getElementById('hud-wave')!;
   private readonly comboEl = document.getElementById('hud-combo')!;
   private readonly comboBarEl = document.getElementById('hud-combo-bar')!;
@@ -62,6 +64,10 @@ export class HudController {
     document.getElementById('missile-lock-1')!,
     document.getElementById('missile-lock-2')!,
     document.getElementById('missile-lock-3')!,
+    document.getElementById('missile-lock-4')!,
+    document.getElementById('missile-lock-5')!,
+    document.getElementById('missile-lock-6')!,
+    document.getElementById('missile-lock-7')!,
   ];
 
   private readonly goScoreEl = document.getElementById('go-score')!;
@@ -92,6 +98,7 @@ export class HudController {
 
   // Cached values to skip redundant DOM writes
   private lastPhase = '';
+  private lastSuitTier: SuitTier | 0 = 0;
   private lastMuted: boolean | null = null;
   private lastScoreStr = '';
   private lastWaveStr = '';
@@ -180,6 +187,9 @@ export class HudController {
     }
 
     this.damageVignette.style.opacity = s.damageFlash.toFixed(2);
+    const isPlaying = s.phase === 'playing';
+    this.speedLinesEl.classList.toggle('boost', isPlaying && s.afterburnerActive);
+    this.speedLinesEl.classList.toggle('unibeam', isPlaying && s.unibeamActive);
     if (this.lastMuted !== s.muted) {
       this.lastMuted = s.muted;
       this.muteIcon.textContent = s.muted ? 'OFF' : 'SND';
@@ -206,6 +216,12 @@ export class HudController {
     if (!showHud) return;
 
     this.hudEl.classList.toggle('low-hull', s.lowHullWarning);
+
+    if (s.suitTier !== this.lastSuitTier) {
+      this.lastSuitTier = s.suitTier;
+      this.tierBadgeEl.textContent = s.suitTierLabel;
+      this.tierBadgeEl.className = `tier-badge tier-${s.suitTier}`;
+    }
 
     const scoreStr = String(Math.floor(s.score)).padStart(6, '0');
     if (scoreStr !== this.lastScoreStr) {
@@ -278,7 +294,7 @@ export class HudController {
       this.ultArc.setAttribute('stroke-dashoffset', ultOffset);
     }
 
-    const nextUltLabel = s.ultActive ? 'TWIN SWEEP' : ultReady ? '[Q] TWIN SWEEP' : 'TWIN SWEEP';
+    const nextUltLabel = s.ultActive ? s.ultName : ultReady ? `[Q] ${s.ultName}` : s.ultName;
     const nextUltPct = s.ultActive ? 'ACTIVE' : ultReady ? 'READY' : `${Math.floor(ultPct)}%`;
     if (nextUltLabel !== this.lastUltLabel) {
       this.lastUltLabel = nextUltLabel;

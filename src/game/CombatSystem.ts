@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BossCarrier, CarrierTurbine, createHullPlatingTextures } from './BossCarrier';
-import { CANYON_HALF_WIDTH, MAX_ALT_Y, MIN_ALT_Y, MissileLockScreen, ThreatDirections } from './types';
+import { CANYON_HALF_WIDTH, MAX_ALT_Y, MIN_ALT_Y, MissileLockScreen, SuitTier, ThreatDirections } from './types';
 
 interface Projectile {
   active: boolean;
@@ -9,6 +9,8 @@ interface Projectile {
   vel: THREE.Vector3;
   life: number;
   maxLife: number;
+  pierceRemaining: number;
+  lastHitEnemyIndex: number;
 }
 
 export interface LockTargetRef {
@@ -38,6 +40,7 @@ interface HomingMissile {
   targetKind: 'enemy' | 'turbine';
   targetIndex: number;
   smokeTimer: number;
+  tier: SuitTier;
 }
 
 interface Particle {
@@ -110,6 +113,7 @@ interface Enemy {
   points: number;
   zTarget: number;
   ultTickCooldown: number;
+  stunTimer: number;
 }
 
 interface NanitePickup {
@@ -134,6 +138,7 @@ export interface CombatCallbacks {
   onHitMarker: () => void;
   onExplosionAudio: (distanceScale: number) => void;
   onEnemyLaserAudio: () => void;
+  onBossKill?: () => void;
 }
 
 const MAX_PLAYER_BOLTS = 48;
@@ -328,6 +333,8 @@ export class CombatSystem {
         vel: new THREE.Vector3(),
         life: 0,
         maxLife: 1.8,
+        pierceRemaining: 0,
+        lastHitEnemyIndex: -1,
       });
       this.playerBoltInst.setMatrixAt(i, ZERO_SCALE);
     }
@@ -351,6 +358,8 @@ export class CombatSystem {
         vel: new THREE.Vector3(),
         life: 0,
         maxLife: 4.5,
+        pierceRemaining: 0,
+        lastHitEnemyIndex: -1,
       });
       this.enemyBoltInst.setMatrixAt(i, ZERO_SCALE);
     }
@@ -465,6 +474,7 @@ export class CombatSystem {
         targetKind: 'enemy',
         targetIndex: -1,
         smokeTimer: 0,
+        tier: 1,
       });
     }
 
@@ -656,6 +666,7 @@ export class CombatSystem {
         this.callbacks.onScore(5000, false);
         this.callbacks.onUltCharge(50);
         this.callbacks.onBanner('CARRIER DESTROYED +5000', 2.6);
+        this.callbacks.onBossKill?.();
       },
       onPhase2: () => {
         this.callbacks.onBanner('CARRIER OVERDRIVE — EVADE BROADSIDE', 2.6);
@@ -825,6 +836,7 @@ export class CombatSystem {
         points: 200,
         zTarget: -90,
         ultTickCooldown: 0,
+        stunTimer: 0,
       });
     }
 
@@ -914,6 +926,7 @@ export class CombatSystem {
         points: 450,
         zTarget: -120,
         ultTickCooldown: 0,
+        stunTimer: 0,
       });
     }
   }
@@ -984,6 +997,7 @@ export class CombatSystem {
       this.enemies[i].group.visible = false;
       this.enemies[i].hitFlash = 0;
       this.enemies[i].ultTickCooldown = 0;
+      this.enemies[i].stunTimer = 0;
       this.enemies[i].armorMat.emissiveIntensity = 0;
     }
 
@@ -1027,9 +1041,11 @@ export class CombatSystem {
 
   public acquireNextMissileLock(
     camera: THREE.Camera,
-    existing: readonly LockTargetRef[]
+    existing: readonly LockTargetRef[],
+    maxLocks = 4,
+    allowBossStack = false
   ): LockTargetRef | null {
-    if (existing.length >= 4) return null;
+    if (existing.length >= maxLocks) return null;
 
     let bestRef: LockTargetRef | null = null;
     let bestDistCenter = Infinity;
@@ -1066,6 +1082,29 @@ export class CombatSystem {
       if (score < bestDistCenter) {
         bestDistCenter = score;
         bestRef = { kind: 'enemy', index: i };
+      }
+    }
+
+    if (!bestRef && allowBossStack && this.boss.active && !this.boss.dying) {
+      let bestCount = Infinity;
+      let bestStackIdx = -1;
+      for (let i = 0; i < this.boss.turbines.length; i++) {
+        const t = this.boss.turbines[i];
+        if (!t.alive) continue;
+        this.projVec.copy(t.worldPos).project(camera);
+        if (this.projVec.z < -1 || this.projVec.z > 1) continue;
+        if (Math.abs(this.projVec.x) > 0.94 || Math.abs(this.projVec.y) > 0.92) continue;
+        let count = 0;
+        for (let k = 0; k < existing.length; k++) {
+          if (existing[k].kind === 'turbine' && existing[k].index === i) count++;
+        }
+        if (count < bestCount) {
+          bestCount = count;
+          bestStackIdx = i;
+        }
+      }
+      if (bestStackIdx >= 0) {
+        bestRef = { kind: 'turbine', index: bestStackIdx };
       }
     }
 
@@ -1125,7 +1164,8 @@ export class CombatSystem {
   public fireHomingMissile(
     origin: THREE.Vector3,
     launchVel: THREE.Vector3,
-    target: LockTargetRef
+    target: LockTargetRef,
+    tier: SuitTier = 1
   ): void {
     let slot: HomingMissile | null = null;
     for (let i = 0; i < this.missiles.length; i++) {
@@ -1146,6 +1186,7 @@ export class CombatSystem {
     slot.targetKind = target.kind;
     slot.targetIndex = target.index;
     slot.smokeTimer = 0;
+    slot.tier = tier;
 
     for (let j = 0; j < MISSILE_TRAIL_POINTS; j++) {
       slot.trailPoints[j].copy(origin);
@@ -1154,7 +1195,13 @@ export class CombatSystem {
     slot.mesh.visible = true;
     slot.trailMesh.visible = true;
     slot.nozzleGlow.scale.set(0.45, 0.45, 0.45);
-    slot.nozzleMat.color.setRGB(1.8, 1.2, 0.6);
+    if (tier === 2) {
+      slot.nozzleMat.color.setRGB(0.7, 2.2, 3.6);
+    } else if (tier === 3) {
+      slot.nozzleMat.color.setRGB(3.6, 2.4, 0.55);
+    } else {
+      slot.nozzleMat.color.setRGB(1.8, 1.2, 0.6);
+    }
 
     this.spawnPodLaunchEffect(origin);
   }
@@ -1223,7 +1270,115 @@ export class CombatSystem {
     }
   }
 
-  public firePlayerBolt(origin: THREE.Vector3, targetPoint: THREE.Vector3): void {
+  public triggerEmpNova(playerPos: THREE.Vector3): void {
+    const boltRadiusSq = 160 * 160;
+    let clearedBolts = false;
+    for (let i = 0; i < this.enemyBolts.length; i++) {
+      const b = this.enemyBolts[i];
+      if (!b.active) continue;
+      if (b.pos.distanceToSquared(playerPos) <= boltRadiusSq) {
+        b.active = false;
+        this.enemyBoltInst.setMatrixAt(i, ZERO_SCALE);
+        this.spawnImpactSparks(b.pos.x, b.pos.y, b.pos.z, 4, 0.85, 2.9, 4.6);
+        clearedBolts = true;
+      }
+    }
+    if (clearedBolts) {
+      this.enemyBoltInst.instanceMatrix.needsUpdate = true;
+    }
+
+    const enemyRadiusSq = 155 * 155;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.active) continue;
+      if (e.pos.distanceToSquared(playerPos) <= enemyRadiusSq) {
+        const dmg = e.kind === 'drone' ? 4 : 3;
+        this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 10, 0.85, 2.9, 4.6);
+        this.damageEnemy(e, e.pos, dmg, false);
+        if (e.active) {
+          e.stunTimer = Math.max(e.stunTimer, 3.5);
+        }
+      }
+    }
+
+    if (this.boss.active && !this.boss.dying) {
+      this.boss.stun(3.5);
+      for (let i = 0; i < this.boss.turbines.length; i++) {
+        const t = this.boss.turbines[i];
+        if (!t.alive) continue;
+        this.callbacks.onHitMarker();
+        this.spawnImpactSparks(t.worldPos.x, t.worldPos.y, t.worldPos.z, 14, 0.85, 2.9, 4.6);
+        this.boss.damageTurbine(t, 2);
+        this.callbacks.onScore(80, false);
+      }
+    }
+
+    this.spawnShockwave(playerPos.x, playerPos.y, playerPos.z, 2.2, 46, 0.65, 0.9, 3.0, 4.8);
+    this.spawnShockwave(playerPos.x, playerPos.y, playerPos.z, 3.5, 72, 0.92, 0.55, 2.35, 4.6);
+    this.callbacks.onShake(0.75);
+  }
+
+  public applyUnibeam(dt: number, origin: THREE.Vector3, dir: THREE.Vector3): void {
+    for (let i = 0; i < this.enemies.length; i++) {
+      if (this.enemies[i].ultTickCooldown > 0) {
+        this.enemies[i].ultTickCooldown -= dt;
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      if (this.turbineUltCooldowns[i] > 0) {
+        this.turbineUltCooldowns[i] -= dt;
+      }
+    }
+
+    const isHitByBeam = (pt: THREE.Vector3, radius: number): boolean => {
+      this.scratchA.subVectors(pt, origin);
+      const along = this.scratchA.dot(dir);
+      if (along < 0 || along > 280) return false;
+      this.scratchB.copy(origin).addScaledVector(dir, along);
+      return this.scratchB.distanceToSquared(pt) <= radius * radius;
+    };
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.active || e.ultTickCooldown > 0) continue;
+      if (isHitByBeam(e.pos, e.hitRadius + 3.4)) {
+        e.ultTickCooldown = 0.11;
+        this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 12, 4.8, 3.9, 1.9);
+        this.damageEnemy(e, e.pos, 4, false);
+      }
+    }
+
+    if (this.boss.active && !this.boss.dying) {
+      for (let i = 0; i < this.boss.turbines.length; i++) {
+        const t = this.boss.turbines[i];
+        if (!t.alive || this.turbineUltCooldowns[i] > 0) continue;
+        if (isHitByBeam(t.worldPos, 6.2)) {
+          this.turbineUltCooldowns[i] = 0.14;
+          this.callbacks.onHitMarker();
+          this.spawnImpactSparks(t.worldPos.x, t.worldPos.y, t.worldPos.z, 14, 4.8, 3.1, 0.9);
+          this.boss.damageTurbine(t, 2);
+          this.callbacks.onScore(90, false);
+        }
+      }
+    }
+
+    let boltsDirty = false;
+    for (let i = 0; i < this.enemyBolts.length; i++) {
+      const b = this.enemyBolts[i];
+      if (!b.active) continue;
+      if (isHitByBeam(b.pos, 4.5)) {
+        b.active = false;
+        this.enemyBoltInst.setMatrixAt(i, ZERO_SCALE);
+        this.spawnImpactSparks(b.pos.x, b.pos.y, b.pos.z, 5, 4.8, 3.6, 1.4);
+        boltsDirty = true;
+      }
+    }
+    if (boltsDirty) {
+      this.enemyBoltInst.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public firePlayerBolt(origin: THREE.Vector3, targetPoint: THREE.Vector3, pierceCount = 0): void {
     let slot: Projectile | null = null;
     for (let i = 0; i < this.playerBolts.length; i++) {
       if (!this.playerBolts[i].active) {
@@ -1238,6 +1393,8 @@ export class CombatSystem {
     slot.prevPos.copy(origin);
     slot.life = 0;
     slot.maxLife = 1.6;
+    slot.pierceRemaining = pierceCount;
+    slot.lastHitEnemyIndex = -1;
     slot.vel.subVectors(targetPoint, origin).normalize().multiplyScalar(340);
 
     for (let i = 0; i < 3; i++) {
@@ -1301,6 +1458,14 @@ export class CombatSystem {
         0.94
       );
     }
+  }
+
+  public getCrosshairAimPoint(
+    rayOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    outAimPoint: THREE.Vector3
+  ): void {
+    outAimPoint.copy(rayOrigin).addScaledVector(rayDir, 220);
   }
 
   public findAimLock(
@@ -1434,15 +1599,22 @@ export class CombatSystem {
       const e = this.enemies[i];
       if (!e.active) continue;
 
-      e.phase += dt;
+      const stunned = e.stunTimer > 0;
+      if (stunned) {
+        e.stunTimer = Math.max(0, e.stunTimer - dt);
+      }
+
+      e.phase += dt * (stunned ? 0.25 : 1.0);
       e.pos.z += (e.zTarget - e.pos.z) * Math.min(1, dt * (e.kind === 'drone' ? 2.4 : 1.7));
 
       // Occasional evasive lateral jink bursts for agile rogue drones
       if (e.kind === 'drone') {
-        e.jinkTimer -= dt;
-        if (e.jinkTimer <= 0) {
-          e.jinkOffset = (Math.random() > 0.5 ? 1 : -1) * (8 + Math.random() * 9);
-          e.jinkTimer = 2.4 + Math.random() * 2.4;
+        if (!stunned) {
+          e.jinkTimer -= dt;
+          if (e.jinkTimer <= 0) {
+            e.jinkOffset = (Math.random() > 0.5 ? 1 : -1) * (8 + Math.random() * 9);
+            e.jinkTimer = 2.4 + Math.random() * 2.4;
+          }
         }
         e.jinkOffset *= Math.pow(0.92, dt * 60);
       }
@@ -1529,11 +1701,20 @@ export class CombatSystem {
         const f = e.hitFlash / 0.085;
         e.armorMat.emissive.setRGB(1.0 * f, 0.65 * f, 0.25 * f);
         e.armorMat.emissiveIntensity = 3.2 * f;
+      } else if (stunned) {
+        const empFlick = 0.55 + 0.45 * Math.sin(this.elapsed * 36 + i * 1.7);
+        e.armorMat.emissive.setRGB(0.2 * empFlick, 0.72 * empFlick, 1.0 * empFlick);
+        e.armorMat.emissiveIntensity = 1.8 * empFlick;
+        e.coreMat.color.setRGB(0.75 * empFlick, 2.6 * empFlick, 4.4 * empFlick);
+        e.chargeTime = 0;
+        if (Math.random() < dt * 7) {
+          this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 2, 0.85, 2.9, 4.6);
+        }
       } else {
         e.armorMat.emissiveIntensity = 0;
       }
 
-      if (activeCombat && e.pos.z > -220 && e.pos.z < -30) {
+      if (activeCombat && !stunned && e.pos.z > -220 && e.pos.z < -30) {
         e.fireCooldown -= dt;
         if (e.fireCooldown <= 0.45 && e.fireCooldown > 0) {
           e.chargeTime = 1 - e.fireCooldown / 0.45;
@@ -1578,7 +1759,7 @@ export class CombatSystem {
       let hit = false;
       for (let j = 0; j < this.enemies.length; j++) {
         const e = this.enemies[j];
-        if (!e.active) continue;
+        if (!e.active || j === b.lastHitEnemyIndex) continue;
         if (
           segmentSphereHit(
             b.prevPos.x,
@@ -1593,9 +1774,14 @@ export class CombatSystem {
             e.hitRadius + 1.05
           )
         ) {
-          hit = true;
           this.damageEnemy(e, b.pos, 1, true);
-          break;
+          if (b.pierceRemaining > 0) {
+            b.pierceRemaining--;
+            b.lastHitEnemyIndex = j;
+          } else {
+            hit = true;
+            break;
+          }
         }
       }
 
@@ -1659,8 +1845,16 @@ export class CombatSystem {
         if (!m.ignited) {
           m.ignited = true;
           m.nozzleGlow.scale.set(1.05, 1.45, 1.05);
-          m.nozzleMat.color.setRGB(4.4, 2.9, 1.25);
-          this.spawnAdditiveParticle(m.pos.x, m.pos.y, m.pos.z, 0, 0, 8, 0.16, 2.6, -1.4, 0, 4.4, 2.9, 1.2, 0.9);
+          if (m.tier === 2) {
+            m.nozzleMat.color.setRGB(1.0, 3.4, 4.8);
+            this.spawnAdditiveParticle(m.pos.x, m.pos.y, m.pos.z, 0, 0, 8, 0.16, 2.8, -1.4, 0, 1.0, 3.4, 4.8, 0.9);
+          } else if (m.tier === 3) {
+            m.nozzleMat.color.setRGB(4.8, 3.2, 0.65);
+            this.spawnAdditiveParticle(m.pos.x, m.pos.y, m.pos.z, 0, 0, 8, 0.16, 3.0, -1.4, 0, 4.8, 3.2, 0.65, 0.9);
+          } else {
+            m.nozzleMat.color.setRGB(4.4, 2.9, 1.25);
+            this.spawnAdditiveParticle(m.pos.x, m.pos.y, m.pos.z, 0, 0, 8, 0.16, 2.6, -1.4, 0, 4.4, 2.9, 1.2, 0.9);
+          }
         }
 
         let hasTarget = this.resolveTargetPos(m.targetKind, m.targetIndex, this.targetPosScratch);
@@ -1678,13 +1872,16 @@ export class CombatSystem {
           if (distToTarget > 0.001) {
             this.dummyDir.divideScalar(distToTarget);
           }
-          const spiralAmt = Math.min(0.28, distToTarget * 0.0032) * Math.exp(-burnTime * 2.2);
+          const maxSpiral = m.tier === 3 ? 0.36 : 0.28;
+          const spiralAmt = Math.min(maxSpiral, distToTarget * 0.0032) * Math.exp(-burnTime * 2.2);
           const spiralAng = burnTime * 11.0 * m.spiralSign;
           this.dummyDir.x += Math.cos(spiralAng) * spiralAmt;
           this.dummyDir.y += Math.sin(spiralAng) * spiralAmt;
           this.dummyDir.normalize();
 
-          const desiredSpeed = Math.min(265, 145 + burnTime * 240);
+          const topSpeed = m.tier === 2 ? 305 : m.tier === 3 ? 290 : 265;
+          const accel = m.tier === 1 ? 240 : 280;
+          const desiredSpeed = Math.min(topSpeed, 145 + burnTime * accel);
           const turnRate = Math.min(1, dt * (4.2 + burnTime * 9.5));
           this.scratchA.copy(this.dummyDir).multiplyScalar(desiredSpeed);
           m.vel.lerp(this.scratchA, turnRate);
@@ -1741,7 +1938,8 @@ export class CombatSystem {
           this.trailSideScratch.normalize();
         }
 
-        const halfW = (m.ignited ? 0.34 : 0.14) * (1 - t * 0.72) * (0.55 + Math.sin(t * Math.PI) * 0.7);
+        const widthMult = m.tier === 3 ? 1.45 : 1.0;
+        const halfW = (m.ignited ? 0.34 : 0.14) * widthMult * (1 - t * 0.72) * (0.55 + Math.sin(t * Math.PI) * 0.7);
         const pIdx = j * 6;
         const pt = m.trailPoints[j];
         m.trailPositions[pIdx] = pt.x + this.trailSideScratch.x * halfW;
@@ -1753,9 +1951,22 @@ export class CombatSystem {
 
         const fade = Math.pow(1 - t, 1.55);
         const hot = Math.pow(1 - t, 5.0) * (m.ignited ? 1.0 : 0.35);
-        const r = 0.72 * fade + 2.6 * hot;
-        const g = 0.64 * fade + 1.85 * hot;
-        const b = 0.62 * fade + 0.85 * hot;
+        let r: number;
+        let g: number;
+        let b: number;
+        if (m.tier === 2) {
+          r = 0.25 * fade + 0.9 * hot;
+          g = 0.78 * fade + 2.85 * hot;
+          b = 1.15 * fade + 4.4 * hot;
+        } else if (m.tier === 3) {
+          r = 1.1 * fade + 3.6 * hot;
+          g = 0.72 * fade + 2.35 * hot;
+          b = 0.18 * fade + 0.45 * hot;
+        } else {
+          r = 0.72 * fade + 2.6 * hot;
+          g = 0.64 * fade + 1.85 * hot;
+          b = 0.62 * fade + 0.85 * hot;
+        }
         m.trailColors[pIdx] = r;
         m.trailColors[pIdx + 1] = g;
         m.trailColors[pIdx + 2] = b;
@@ -1768,6 +1979,7 @@ export class CombatSystem {
 
       // Swept segment-to-sphere collision against enemies & boss turbines
       let detonated = false;
+      const directDmg = m.tier === 3 ? 5 : 3;
       for (let j = 0; j < this.enemies.length; j++) {
         const e = this.enemies[j];
         if (!e.active) continue;
@@ -1786,8 +1998,9 @@ export class CombatSystem {
           )
         ) {
           detonated = true;
-          this.spawnMissileDetonation(m.pos.x, m.pos.y, m.pos.z);
-          this.damageEnemy(e, m.pos, 3, true);
+          this.spawnMissileDetonation(m.pos.x, m.pos.y, m.pos.z, m.tier);
+          this.damageEnemy(e, m.pos, directDmg, true);
+          this.applyMissileSplash(m.pos, m.tier, j);
           break;
         }
       }
@@ -1812,12 +2025,13 @@ export class CombatSystem {
           ) {
             detonated = true;
             this.callbacks.onHitMarker();
-            this.spawnMissileDetonation(m.pos.x, m.pos.y, m.pos.z);
-            this.spawnExplosion(m.pos.x, m.pos.y, m.pos.z, 1.15);
+            this.spawnMissileDetonation(m.pos.x, m.pos.y, m.pos.z, m.tier);
+            this.spawnExplosion(m.pos.x, m.pos.y, m.pos.z, m.tier === 3 ? 1.45 : 1.15);
             this.callbacks.onExplosionAudio(0.85);
-            this.callbacks.onShake(0.26);
-            this.boss.damageTurbine(turb, 3);
-            this.callbacks.onScore(120, false);
+            this.callbacks.onShake(m.tier === 3 ? 0.34 : 0.26);
+            this.boss.damageTurbine(turb, directDmg);
+            this.callbacks.onScore(m.tier === 3 ? 180 : 120, false);
+            this.applyMissileSplash(m.pos, m.tier, -1);
             break;
           }
         }
@@ -2098,8 +2312,38 @@ export class CombatSystem {
     return found;
   }
 
-  private spawnMissileDetonation(x: number, y: number, z: number): void {
-    this.spawnAdditiveParticle(x, y, z, 0, 0, 0, 0.22, 4.4, 5.2, 0, 4.6, 3.1, 1.35, 0.88);
+  private applyMissileSplash(center: THREE.Vector3, tier: SuitTier, excludeEnemyIndex: number): void {
+    if (tier === 1) return;
+    const radius = tier === 2 ? 24 : 16;
+    const radiusSq = radius * radius;
+    const sr = tier === 2 ? 0.85 : 4.6;
+    const sg = tier === 2 ? 2.9 : 2.8;
+    const sb = tier === 2 ? 4.6 : 0.55;
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      if (i === excludeEnemyIndex) continue;
+      const e = this.enemies[i];
+      if (!e.active) continue;
+      if (e.pos.distanceToSquared(center) <= radiusSq) {
+        this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 8, sr, sg, sb);
+        this.damageEnemy(e, e.pos, 2, true);
+      }
+    }
+  }
+
+  private spawnMissileDetonation(x: number, y: number, z: number, tier: SuitTier = 1): void {
+    if (tier === 2) {
+      this.spawnAdditiveParticle(x, y, z, 0, 0, 0, 0.24, 5.2, 6.4, 0, 1.0, 3.4, 4.8, 0.88);
+      this.spawnImpactSparks(x, y, z, 14, 0.85, 2.9, 4.6);
+      this.spawnShockwave(x, y, z, 1.4, 16.5, 0.42, 0.85, 3.0, 4.8);
+    } else if (tier === 3) {
+      this.spawnAdditiveParticle(x, y, z, 0, 0, 0, 0.28, 5.8, 7.2, 0, 4.8, 3.1, 0.65, 0.88);
+      this.spawnImpactSparks(x, y, z, 16, 4.8, 2.9, 0.55);
+      this.spawnShockwave(x, y, z, 1.5, 15.0, 0.4, 4.8, 2.85, 0.55);
+    } else {
+      this.spawnAdditiveParticle(x, y, z, 0, 0, 0, 0.22, 4.4, 5.2, 0, 4.6, 3.1, 1.35, 0.88);
+      this.spawnShockwave(x, y, z, 1.0, 9.2, 0.34, 4.2, 2.35, 0.72);
+    }
     for (let i = 0; i < 6; i++) {
       this.spawnAlphaParticle(
         x + (Math.random() - 0.5) * 2.2,
@@ -2119,7 +2363,6 @@ export class CombatSystem {
         0.93
       );
     }
-    this.spawnShockwave(x, y, z, 1.0, 9.2, 0.34, 4.2, 2.35, 0.72);
   }
 
   private spawnEnemy(kind: EnemyKind): boolean {
@@ -2145,6 +2388,7 @@ export class CombatSystem {
     slot.points = Math.round(basePoints * (1 + tier * 0.12));
     slot.hitFlash = 0;
     slot.ultTickCooldown = 0;
+    slot.stunTimer = 0;
     slot.armorMat.emissiveIntensity = 0;
     slot.chargeTime = 0;
     slot.phase = Math.random() * Math.PI * 2;

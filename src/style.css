@@ -52,6 +52,44 @@ body {
   pointer-events: none !important;
 }
 
+.speed-lines {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(245, 239, 230, 0.24) 0deg 0.45deg,
+    transparent 0.45deg 6.8deg,
+    rgba(227, 169, 90, 0.16) 6.8deg 7.15deg,
+    transparent 7.15deg 15deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 44%, black 92%);
+  mask-image: radial-gradient(circle, transparent 44%, black 92%);
+  transition: opacity 0.18s ease;
+}
+
+.speed-lines.boost {
+  opacity: 0.22;
+}
+
+.speed-lines.unibeam {
+  opacity: 0.55;
+  animation: speedPulse 0.14s linear infinite alternate;
+}
+
+@keyframes speedPulse {
+  from {
+    opacity: 0.44;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0.62;
+    transform: scale(1.03);
+  }
+}
+
 #damage-vignette {
   position: fixed;
   inset: 0;
@@ -83,6 +121,44 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+}
+
+.hud-left-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tier-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: var(--scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  text-shadow: var(--shadow-read);
+  transition: border-color 0.25s ease, color 0.25s ease, background 0.25s ease;
+}
+
+.tier-badge.tier-1 {
+  border-color: rgba(227, 169, 90, 0.55);
+  color: #f5efe6;
+}
+
+.tier-badge.tier-2 {
+  border-color: rgba(126, 214, 230, 0.72);
+  color: #a8f0ff;
+  background: rgba(12, 18, 28, 0.62);
+}
+
+.tier-badge.tier-3 {
+  border-color: rgba(242, 198, 106, 0.85);
+  color: #fff5d6;
+  background: rgba(34, 24, 12, 0.52);
 }
 
 .hud-chip {

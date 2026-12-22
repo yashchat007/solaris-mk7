@@ -842,8 +842,8 @@ export class Environment {
       }
     }
 
-    // Parallax high-altitude clouds
-    const cloudDz = dz * 0.24;
+    // Parallax high-altitude clouds (tighter slicing-through-air sensation)
+    const cloudDz = dz * 0.36;
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.z += cloudDz;
