@@ -821,7 +821,7 @@ export class BossCarrier {
     this.group.rotation.set(0, 0, 0);
     this.group.visible = true;
 
-    const turbineMaxHp = 12 + (this.encounterLevel - 1) * 3;
+    const turbineMaxHp = 18 + (this.encounterLevel - 1) * 5;
     for (let i = 0; i < this.turbines.length; i++) {
       const t = this.turbines[i];
       t.alive = true;
@@ -970,12 +970,12 @@ export class BossCarrier {
     if (this.entryProgress < 1) {
       this.entryProgress = Math.min(1, this.entryProgress + dt * 0.28);
       const ease = 1 - Math.pow(1 - this.entryProgress, 2.4);
-      this.group.position.y = THREE.MathUtils.lerp(154, 54, ease);
+      this.group.position.y = THREE.MathUtils.lerp(136, 44, ease);
       this.group.position.z = THREE.MathUtils.lerp(-240, -108, ease);
       this.group.position.x = Math.sin(this.phase * 0.6) * 6 * ease;
     } else {
       const targetX = Math.sin(this.phase * 0.42) * 17;
-      const targetY = 53 + Math.sin(this.phase * 0.85) * 4.5;
+      const targetY = 44 + Math.sin(this.phase * 0.85) * 3.5;
       const targetZ = -108 + Math.cos(this.phase * 0.35) * 12;
       this.group.position.x += (targetX - this.group.position.x) * Math.min(1, dt * 1.8);
       this.group.position.y += (targetY - this.group.position.y) * Math.min(1, dt * 1.8);
@@ -1034,7 +1034,7 @@ export class BossCarrier {
 
       this.flakCooldown -= dt;
       if (this.flakCooldown <= 0) {
-        this.flakCooldown = this.phase2 ? 1.1 + Math.random() * 0.55 : 1.65 + Math.random() * 0.75;
+        this.flakCooldown = this.phase2 ? 0.85 + Math.random() * 0.42 : 1.35 + Math.random() * 0.58;
         for (let i = 0; i < this.turrets.length; i++) {
           this.turrets[i].getWorldPosition(this.turretWorldPos);
           this.callbacks.onFireFlak(this.turretWorldPos, playerPos);
@@ -1076,7 +1076,7 @@ export class BossCarrier {
           this.broadsideBeamMat.opacity = Math.sin(sweepP * Math.PI) * 0.92;
           if (this.beamTimer <= 0) {
             this.beamState = 'idle';
-            this.beamTimer = 4.6 + Math.random() * 1.4;
+            this.beamTimer = 3.6 + Math.random() * 1.1;
             this.broadsideBeam.visible = false;
             this.broadsideChargeOrb.visible = false;
           }

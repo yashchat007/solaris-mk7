@@ -76,6 +76,7 @@ export interface HudState {
   bossHpRatio: number; // 0..1
   reticleX: number;
   reticleY: number;
+  reticleHover: boolean;
   lockedTarget: boolean;
   lockX: number;
   lockY: number;
@@ -113,6 +114,6 @@ export const WORLD_SPAN = 1400;
 export const WORLD_RECYCLE_Z = 170;
 export const CANYON_HALF_WIDTH = 42;
 export const MIN_ALT_Y = 4.5;
-export const MAX_ALT_Y = 86;
+export const MAX_ALT_Y = 46;
 export const TUNNEL_CENTER_Y = 28;
 export const SUN_DIRECTION = new THREE.Vector3(0.08, 0.145, -0.986).normalize();

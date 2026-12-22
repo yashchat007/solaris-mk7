@@ -636,11 +636,27 @@ body {
 
 .ret-dot {
   fill: var(--ivory);
+  transition: fill 0.08s ease;
 }
 
 .ret-tick {
   stroke: var(--ice);
   stroke-width: 1.5;
+  transition: stroke 0.08s ease;
+}
+
+.reticle.target-hover .ret-ring {
+  stroke: #ff623d;
+  stroke-width: 1.8;
+}
+
+.reticle.target-hover .ret-tick {
+  stroke: #ff7e47;
+  stroke-width: 2;
+}
+
+.reticle.target-hover .ret-dot {
+  fill: #ff5233;
 }
 
 .hit-marker {

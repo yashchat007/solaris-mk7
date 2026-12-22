@@ -1485,6 +1485,33 @@ export class CombatSystem {
     outAimPoint.copy(rayOrigin).addScaledVector(rayDir, 220);
   }
 
+  public isCrosshairOverTarget(rayOrigin: THREE.Vector3, rayDir: THREE.Vector3): boolean {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.active) continue;
+      this.scratchA.subVectors(e.pos, rayOrigin);
+      const along = this.scratchA.dot(rayDir);
+      if (along < 10 || along > 340) continue;
+      this.scratchB.copy(rayOrigin).addScaledVector(rayDir, along);
+      const r = e.hitRadius + 1.35;
+      if (this.scratchB.distanceToSquared(e.pos) <= r * r) return true;
+    }
+
+    if (this.boss.active && !this.boss.dying) {
+      for (let i = 0; i < this.boss.turbines.length; i++) {
+        const t = this.boss.turbines[i];
+        if (!t.alive) continue;
+        this.scratchA.subVectors(t.worldPos, rayOrigin);
+        const along = this.scratchA.dot(rayDir);
+        if (along < 10 || along > 360) continue;
+        this.scratchB.copy(rayOrigin).addScaledVector(rayDir, along);
+        if (this.scratchB.distanceToSquared(t.worldPos) <= 5.4 * 5.4) return true;
+      }
+    }
+
+    return false;
+  }
+
   public findAimLock(
     rayOrigin: THREE.Vector3,
     rayDir: THREE.Vector3,
@@ -1644,7 +1671,7 @@ export class CombatSystem {
       const desiredY = THREE.MathUtils.clamp(
         e.targetOffset.y + Math.sin(e.phase * e.strafeFreq * 1.35 + 1.1) * e.bobAmp,
         MIN_ALT_Y + 7,
-        MAX_ALT_Y - 12
+        MAX_ALT_Y - 4
       );
 
       const prevX = e.pos.x;
@@ -2393,14 +2420,14 @@ export class CombatSystem {
     if (!slot) return false;
 
     const tier = Math.max(0, this.wave - 1);
-    const agilityScale = Math.min(1.45, 1 + tier * 0.05);
+    const agilityScale = Math.min(1.5, 1 + tier * 0.06);
     const basePoints = kind === 'drone' ? 200 : 450;
 
     slot.active = true;
     slot.maxHp =
       kind === 'drone'
-        ? Math.min(5, 2 + Math.floor(tier / 3))
-        : Math.min(10, 5 + Math.floor(tier / 2));
+        ? Math.min(6, 2 + Math.floor(tier / 2))
+        : Math.min(12, 5 + Math.floor(tier / 2));
     slot.hp = slot.maxHp;
     slot.points = Math.round(basePoints * (1 + tier * 0.12));
     slot.hitFlash = 0;
@@ -2411,12 +2438,12 @@ export class CombatSystem {
     slot.phase = Math.random() * Math.PI * 2;
     slot.strafeAmp = (kind === 'drone' ? 9 + Math.random() * 14 : 4 + Math.random() * 7) * agilityScale;
     slot.strafeFreq = (kind === 'drone' ? 1.1 + Math.random() * 0.85 : 0.45 + Math.random() * 0.35) * agilityScale;
-    slot.bobAmp = (kind === 'drone' ? 3 + Math.random() * 5 : 1.5 + Math.random() * 2.5) * agilityScale;
+    slot.bobAmp = (kind === 'drone' ? 2.4 + Math.random() * 3.6 : 1.4 + Math.random() * 2.0) * agilityScale;
     slot.jinkTimer = 2.2 + Math.random() * 2.4;
     slot.jinkOffset = 0;
     slot.exhaustTimer = 0;
     slot.zTarget = kind === 'drone' ? -55 - Math.random() * 75 : -88 - Math.random() * 88;
-    slot.fireCooldown = Math.max(0.95, 1.4 - tier * 0.05) + Math.random() * 1.3;
+    slot.fireCooldown = Math.max(0.85, 1.55 - tier * 0.065) + Math.random() * 1.15;
 
     if (tier >= 1) {
       const heat = Math.min(1, tier * 0.16);
@@ -2427,15 +2454,21 @@ export class CombatSystem {
       slot.coreMat.color.setRGB(3.2, 0.26, 0.18);
     }
 
+    const spawnMaxY = MAX_ALT_Y - 4;
+    const targetY = THREE.MathUtils.clamp(
+      kind === 'drone' ? 10 + Math.random() * 28 : 14 + Math.random() * 24,
+      MIN_ALT_Y + 4,
+      spawnMaxY
+    );
     slot.targetOffset.set(
       (Math.random() - 0.5) * 56,
-      kind === 'drone' ? 14 + Math.random() * 48 : 22 + Math.random() * 38,
+      targetY,
       slot.zTarget
     );
 
     slot.pos.set(
       (Math.random() - 0.5) * 66,
-      slot.targetOffset.y + (Math.random() - 0.5) * 14,
+      THREE.MathUtils.clamp(targetY + (Math.random() - 0.5) * 8, MIN_ALT_Y + 4, spawnMaxY),
       -340 - Math.random() * 110
     );
     slot.group.position.copy(slot.pos);

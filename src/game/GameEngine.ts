@@ -382,6 +382,7 @@ export class GameEngine {
       bossHpRatio: 0,
       reticleX: this.width * 0.5,
       reticleY: this.height * 0.5,
+      reticleHover: false,
       lockedTarget: false,
       lockX: 0,
       lockY: 0,
@@ -1001,6 +1002,7 @@ export class GameEngine {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
     let lockedTarget = false;
+    let reticleHover = false;
     let lockX = 0;
     let lockY = 0;
 
@@ -1010,7 +1012,7 @@ export class GameEngine {
         this.pauseRenderDirty = false;
         this.renderFrame();
       }
-      this.syncHudState(false, 0, 0);
+      this.syncHudState(false, false, 0, 0);
       this.hud.update(this.hudState);
       return;
     }
@@ -1034,6 +1036,7 @@ export class GameEngine {
     } else if (this.phase === 'playing') {
       const lockInfo = this.updatePlayingPhase(dt);
       lockedTarget = lockInfo.locked;
+      reticleHover = lockInfo.reticleHover;
       lockX = lockInfo.screenX;
       lockY = lockInfo.screenY;
     } else {
@@ -1048,11 +1051,11 @@ export class GameEngine {
     }
 
     this.renderFrame();
-    this.syncHudState(lockedTarget, lockX, lockY);
+    this.syncHudState(lockedTarget, reticleHover, lockX, lockY);
     this.hud.update(this.hudState);
   };
 
-  private syncHudState(lockedTarget: boolean, lockX: number, lockY: number): void {
+  private syncHudState(lockedTarget: boolean, reticleHover: boolean, lockX: number, lockY: number): void {
     const bannerAlpha =
       this.bannerTimer <= 0
         ? 0
@@ -1088,6 +1091,7 @@ export class GameEngine {
     this.hudState.bossHpRatio = bossStatus.hpRatio;
     this.hudState.reticleX = (this.mouseNdcX * 0.5 + 0.5) * this.width;
     this.hudState.reticleY = (-this.mouseNdcY * 0.5 + 0.5) * this.height;
+    this.hudState.reticleHover = reticleHover;
     this.hudState.lockedTarget = lockedTarget;
     this.hudState.lockX = lockX;
     this.hudState.lockY = lockY;
@@ -1215,7 +1219,7 @@ export class GameEngine {
     }
   }
 
-  private updatePlayingPhase(dt: number): { locked: boolean; screenX: number; screenY: number } {
+  private updatePlayingPhase(dt: number): { locked: boolean; reticleHover: boolean; screenX: number; screenY: number } {
     let ultProgress = 0;
     let timeScale = 1.0;
     this.processPendingMissiles(dt);
@@ -1325,7 +1329,15 @@ export class GameEngine {
     const targetForward = this.ultActive ? 34 : this.afterburnerActive ? boostSpeed : cruiseSpeed;
     this.forwardSpeed = THREE.MathUtils.lerp(this.forwardSpeed, targetForward, Math.min(1, dt * 3.4));
 
-    const targetFov = this.ultActive ? (this.ultTier === 3 ? 72 : 76) : this.afterburnerActive ? 76 : 65;
+    const targetFov = this.ultActive
+      ? this.ultTier === 3
+        ? 74
+        : this.ultTier === 2
+          ? 80
+          : 76
+      : this.afterburnerActive
+        ? 76
+        : 65;
     this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, Math.min(1, dt * 4.2));
     this.camera.fov = this.currentFov;
     this.camera.updateProjectionMatrix();
@@ -1427,16 +1439,23 @@ export class GameEngine {
       }
     }
 
-    // Dynamic G-force camera: brief ignition pull-back, subtle speed-scaled micro-buffet, climb/dive pitch anticipation, clean roll
-    const ultCamOffsetX = this.ultActive && this.ultTier !== 3 ? Math.sin(ultProgress * Math.PI) * 3.2 : 0;
+    // Dynamic G-force camera + cinematic ultimate framing (smoothly eases in/out)
+    const ultCurve = this.ultActive ? Math.sin(ultProgress * Math.PI) : 0;
+    const ultCamOffsetX =
+      ultCurve * (this.ultTier === 1 ? 4.4 : this.ultTier === 2 ? -3.8 : 0.75);
+    const ultCamOffsetY =
+      ultCurve * (this.ultTier === 1 ? -0.95 : this.ultTier === 2 ? 1.75 : -0.75);
+    const ultCamOffsetZ =
+      ultCurve * (this.ultTier === 1 ? 4.8 : this.ultTier === 2 ? 6.6 : 1.8);
+
     const speedNorm = THREE.MathUtils.clamp(this.forwardSpeed / 196, 0, 1);
     const buffetAmp = (0.012 + speedNorm * 0.022 + (this.afterburnerActive ? 0.018 : 0));
     const camBuffetX = Math.sin(this.elapsed * 19.7) * buffetAmp;
     const camBuffetY = Math.cos(this.elapsed * 24.3) * buffetAmp * 0.8;
 
     const desiredCamX = this.playerPos.x * 0.72 + this.mouseNdcX * 1.8 + ultCamOffsetX + camBuffetX;
-    const desiredCamY = this.playerPos.y + (this.ultActive ? 3.4 : 2.65) + this.mouseNdcY * 1.1 - this.vy * 0.016 + camBuffetY;
-    const desiredCamZ = (this.ultActive ? 14.4 : this.afterburnerActive ? 10.6 : 11.4) + this.boostKickZ;
+    const desiredCamY = this.playerPos.y + 2.65 + ultCamOffsetY + this.mouseNdcY * 1.1 - this.vy * 0.016 + camBuffetY;
+    const desiredCamZ = (this.afterburnerActive ? 10.6 : 11.4) + ultCamOffsetZ + this.boostKickZ;
 
     this.camTargetPos.set(desiredCamX, Math.max(3.4, desiredCamY), desiredCamZ);
     this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 7.8));
@@ -1457,8 +1476,8 @@ export class GameEngine {
     this.smoothCamRoll += (targetCamRoll - this.smoothCamRoll) * Math.min(1, dt * 7.5);
     this.camera.rotateZ(this.smoothCamRoll);
 
-    // Automatic lock-on targeting reserved strictly for E (decoupled from Right-Click)
-    const wantMissileScan = !this.ultActive && this.keys.has('KeyE');
+    // Automatic lock-on targeting for E or Right-Click
+    const wantMissileScan = !this.ultActive && (this.keys.has('KeyE') || this.rightMouseDown);
     const tierMaxLocks = this.suitTier === 3 ? 8 : this.suitTier === 2 ? 6 : 4;
     if (wantMissileScan && this.reactor >= MISSILE_REACTOR_COST) {
       if (!this.missileScanning) {
@@ -1497,6 +1516,7 @@ export class GameEngine {
     this.pointerVec.set(this.mouseNdcX, this.mouseNdcY);
     this.raycaster.setFromCamera(this.pointerVec, this.camera);
     this.combat.getCrosshairAimPoint(this.raycaster.ray.origin, this.raycaster.ray.direction, this.aimPoint);
+    const reticleHover = this.combat.isCrosshairOverTarget(this.raycaster.ray.origin, this.raycaster.ray.direction);
 
     if (this.ultActive) {
       this.suit.root.updateMatrixWorld(true);
@@ -1534,7 +1554,7 @@ export class GameEngine {
     this.combat.update(worldDt, this.playerPos, true, this.camera.quaternion, this.vx, this.vy);
     this.audio.updateEngine(Math.min(1, this.forwardSpeed / 150), this.afterburnerActive, true);
 
-    return { locked: false, screenX: 0, screenY: 0 };
+    return { locked: false, reticleHover, screenX: 0, screenY: 0 };
   }
 
   public dispose(): void {

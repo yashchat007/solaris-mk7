@@ -332,6 +332,7 @@ export class HudController {
     // GPU-composited translate3d reticle & lock brackets (zero layout thrash)
     this.reticleEl.style.transform = `translate3d(${s.reticleX.toFixed(1)}px, ${s.reticleY.toFixed(1)}px, 0) translate(-50%, -50%)`;
     this.reticleEl.classList.toggle('scanning', s.missileScanning);
+    this.reticleEl.classList.toggle('target-hover', s.reticleHover && !s.missileScanning);
     this.hitMarkerEl.style.opacity = s.hitMarker.toFixed(2);
 
     this.lockBracketEl.classList.toggle('active', s.lockedTarget && !s.missileScanning);
