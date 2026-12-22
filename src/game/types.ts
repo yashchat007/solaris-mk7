@@ -1,11 +1,37 @@
 import * as THREE from 'three';
 
-export type GamePhase = 'start' | 'launching' | 'playing' | 'gameover';
+export type GamePhase = 'start' | 'launching' | 'playing' | 'paused' | 'gameover';
+
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
+export type PilotGrade = 'S' | 'A' | 'B' | 'C';
+
+export interface GameSettings {
+  masterVolume: number;
+  sfxVolume: number;
+  mouseSensitivity: number;
+  invertY: boolean;
+  graphicsQuality: GraphicsQuality;
+}
+
+export interface LeaderboardEntry {
+  score: number;
+  wave: number;
+  grade: PilotGrade;
+  accuracy: number;
+}
 
 export interface MissileLockScreen {
   active: boolean;
   x: number;
   y: number;
+}
+
+export interface ThreatDirections {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
 }
 
 export interface HudState {
@@ -39,6 +65,18 @@ export interface HudState {
   damageFlash: number;
   bannerText: string;
   bannerAlpha: number;
+  muted: boolean;
+  rollReady: boolean;
+  rollCooldownRatio: number;
+  threatLeft: number;
+  threatRight: number;
+  threatTop: number;
+  threatBottom: number;
+  lowHullWarning: boolean;
+  accuracyPct: number;
+  lowPasses: number;
+  pilotGrade: PilotGrade;
+  leaderboard: LeaderboardEntry[];
 }
 
 export interface BridgeObstacle {
@@ -46,6 +84,10 @@ export interface BridgeObstacle {
   deckY: number;
   halfDepth: number;
   halfWidth: number;
+  pylonX: number;
+  pylonHalfW: number;
+  pylonTopY: number;
+  underpassEligible: boolean;
   passed: boolean;
 }
 

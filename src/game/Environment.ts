@@ -25,9 +25,63 @@ interface CloudData {
   z: number;
   sx: number;
   sy: number;
-  sz: number;
-  rotY: number;
-  rotZ: number;
+  seed: number;
+}
+
+const FOG_BASE_HEX = 0x7c545c;
+const FOG_DENSITY = 0.00145;
+const FOG_COOL = new THREE.Vector3(0.32, 0.24, 0.39);
+const FOG_WARM = new THREE.Vector3(0.84, 0.50, 0.23);
+
+function applyDirectionalFog(material: THREE.MeshStandardMaterial): void {
+  material.customProgramCacheKey = () => 'dir-golden-fog-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uFogSunDir = { value: SUN_DIRECTION };
+    shader.uniforms.uFogCool = { value: FOG_COOL };
+    shader.uniforms.uFogWarm = { value: FOG_WARM };
+    shader.uniforms.uFogDensity = { value: FOG_DENSITY };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vDirFogWorldPos;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 dirFogPos = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+  dirFogPos = instanceMatrix * dirFogPos;
+#endif
+vDirFogWorldPos = ( modelMatrix * dirFogPos ).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <fog_pars_fragment>',
+        `#ifdef USE_FOG
+  uniform vec3 uFogSunDir;
+  uniform vec3 uFogCool;
+  uniform vec3 uFogWarm;
+  uniform float uFogDensity;
+  varying vec3 vDirFogWorldPos;
+#endif`,
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+  vec3 dirFogDelta = vDirFogWorldPos - cameraPosition;
+  float dirFogDist = length( dirFogDelta );
+  vec3 dirFogView = dirFogDist > 0.0001 ? dirFogDelta / dirFogDist : vec3( 0.0, 0.0, -1.0 );
+  float dirSunAlign = max( dot( dirFogView, uFogSunDir ), 0.0 );
+  float dirSunFactor = pow( dirSunAlign, 3.0 );
+  vec3 dirFogCol = mix( uFogCool, uFogWarm, clamp( dirSunFactor * 0.92 + 0.08 * dirSunAlign, 0.0, 1.0 ) );
+  float dirFogAmt = 1.0 - exp( -uFogDensity * uFogDensity * dirFogDist * dirFogDist );
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, dirFogCol, clamp( dirFogAmt, 0.0, 1.0 ) );
+#endif`,
+      );
+  };
 }
 
 const SKY_VERT = /* glsl */ `
@@ -101,8 +155,10 @@ const WATER_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uScrollZ;
   uniform vec3 uSunDir;
-  uniform vec3 uFogColor;
+  uniform vec3 uFogCool;
+  uniform vec3 uFogWarm;
   uniform float uFogDensity;
+  uniform float uBridgeZ[5];
   varying vec3 vWorldPos;
 
   float hash(vec2 p) {
@@ -153,27 +209,146 @@ const WATER_FRAG = /* glsl */ `
 
     vec3 col = mix(deepWater, skyReflect, fresnel);
 
-    // Blazing golden sun-path shimmer down the canyon center
+    // Bridge contact shadow band darkening water and damping glare beneath decks
+    float bridgeShadow = 0.0;
+    for (int i = 0; i < 5; i++) {
+      float dz = abs(vWorldPos.z - uBridgeZ[i]);
+      float under = 1.0 - smoothstep(4.2, 8.5, dz);
+      bridgeShadow = max(bridgeShadow, under);
+    }
+    col *= 1.0 - bridgeShadow * 0.48;
+
+    // Golden sun-path shimmer down the canyon center
     vec3 H = normalize(L + V);
     float specBroad = pow(max(dot(N, H), 0.0), 48.0);
     float specSharp = pow(max(dot(N, H), 0.0), 280.0);
-    col += vec3(0.95, 0.55, 0.22) * specBroad * 0.55;
-    col += vec3(1.55, 1.05, 0.52) * specSharp * 0.95;
+    float specDamp = 1.0 - bridgeShadow * 0.85;
+    col += vec3(0.95, 0.55, 0.22) * specBroad * 0.55 * specDamp;
+    col += vec3(1.55, 1.05, 0.52) * specSharp * 0.95 * specDamp;
 
-    // Subtle canyon shoreline foam near embankments
+    // Shoreline foam near embankments
     float bankDist = abs(vWorldPos.x);
     float foamMask = smoothstep(42.5, 49.5, bankDist);
     float foamNoise = smoothstep(0.45, 0.72, noise(uv * 0.48 + vec2(0.0, uTime * 0.8)));
     col = mix(col, vec3(0.72, 0.62, 0.58), foamMask * foamNoise * 0.42);
-    // Darken right under the embankment shadow edge
     col *= 1.0 - smoothstep(46.0, 52.0, bankDist) * 0.35;
 
-    // Matching exponential distance fog
-    float dist = length(cameraPosition - vWorldPos);
+    // Directional golden-hour scattering fog
+    vec3 fogDelta = vWorldPos - cameraPosition;
+    float dist = length(fogDelta);
+    vec3 fogView = dist > 0.0001 ? fogDelta / dist : vec3(0.0, 0.0, -1.0);
+    float sunAlignFog = max(dot(fogView, L), 0.0);
+    float sunFactor = pow(sunAlignFog, 3.0);
+    vec3 dirFogCol = mix(uFogCool, uFogWarm, clamp(sunFactor * 0.92 + 0.08 * sunAlignFog, 0.0, 1.0));
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-    col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+    col = mix(col, dirFogCol, clamp(fogFactor, 0.0, 1.0));
 
     gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const CLOUD_VERT = /* glsl */ `
+  attribute float aSeed;
+  varying vec2 vUv;
+  varying float vSeed;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vUv = uv;
+    vSeed = aSeed;
+
+    vec3 center = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float sx = length(instanceMatrix[0].xyz);
+    float sy = length(instanceMatrix[1].xyz);
+
+    vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 up    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+
+    vec3 wp = center + right * (position.x * sx) + up * (position.y * sy);
+    vWorldPos = wp;
+    gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+  }
+`;
+
+const CLOUD_FRAG = /* glsl */ `
+  uniform vec3 uSunDir;
+  uniform vec3 uFogCool;
+  uniform vec3 uFogWarm;
+  uniform float uFogDensity;
+  uniform float uTime;
+
+  varying vec2 vUv;
+  varying float vSeed;
+  varying vec3 vWorldPos;
+
+  float hash21(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), u.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+      v += a * valueNoise(p);
+      p = rot * p * 2.05 + vec2(11.3, 5.7);
+      a *= 0.48;
+    }
+    return v;
+  }
+
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;
+    vec2 drift = vec2(uTime * 0.012, 0.0);
+    vec2 seedOff = vec2(vSeed * 17.31, vSeed * 29.73);
+
+    float ellip = length(p * vec2(0.95, 1.28));
+    float radial = 1.0 - smoothstep(0.28, 0.98, ellip);
+    if (radial <= 0.001) discard;
+
+    vec2 np = p * 2.35 + seedOff + drift;
+    float n = fbm(np);
+    float density = smoothstep(0.26, 0.78, n * (0.65 + 0.55 * radial)) * radial;
+    float alpha = density * 0.58;
+    if (alpha < 0.008) discard;
+
+    // Approximate self-shadowing across the sprite toward the low sun
+    float nSun = fbm(np + vec2(0.18, -0.22));
+    float litSlope = clamp(0.52 + (n - nSun) * 2.4, 0.0, 1.0);
+    float underside = smoothstep(0.35, -0.55, p.y);
+    float edgeRim = (1.0 - smoothstep(0.18, 0.72, density)) * 0.65;
+
+    vec3 fogDelta = vWorldPos - cameraPosition;
+    float dist = length(fogDelta);
+    vec3 viewDir = dist > 0.0001 ? fogDelta / dist : vec3(0.0, 0.0, -1.0);
+    float sunAlign = max(dot(viewDir, uSunDir), 0.0);
+
+    vec3 coolCore = vec3(0.32, 0.25, 0.40);
+    vec3 midPeach = vec3(0.74, 0.47, 0.36);
+    vec3 warmRim  = vec3(0.98, 0.72, 0.44);
+
+    vec3 col = mix(coolCore, midPeach, smoothstep(0.18, 0.72, litSlope * 0.75 + underside * 0.35));
+    float rimWeight = clamp(edgeRim * (0.45 + 0.75 * pow(sunAlign, 2.0)) + underside * (0.35 + 0.55 * sunAlign), 0.0, 1.0);
+    col = mix(col, warmRim, rimWeight * 0.85);
+
+    // Blend into matching directional golden-hour fog with distance
+    float sunFactor = pow(sunAlign, 3.0);
+    vec3 dirFogCol = mix(uFogCool, uFogWarm, clamp(sunFactor * 0.92 + 0.08 * sunAlign, 0.0, 1.0));
+    float fogAmt = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+    col = mix(col, dirFogCol, clamp(fogAmt * 0.88, 0.0, 1.0));
+
+    gl_FragColor = vec4(col, alpha * (1.0 - fogAmt * 0.35));
   }
 `;
 
@@ -281,7 +456,6 @@ function createBuildingTextures(): { map: THREE.CanvasTexture; roughnessMap: THR
 
 export function generateEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
   const envGeo = new THREE.SphereGeometry(60, 24, 16);
@@ -318,6 +492,8 @@ export class Environment {
   public readonly hemiLight: THREE.HemisphereLight;
 
   private readonly waterMat: THREE.ShaderMaterial;
+  private readonly cloudMat: THREE.ShaderMaterial;
+  private readonly bridgeZUniform: number[];
   private readonly buildingInst: THREE.InstancedMesh;
   private readonly setbackInst: THREE.InstancedMesh;
   private readonly antennaInst: THREE.InstancedMesh;
@@ -345,12 +521,11 @@ export class Environment {
   private scrollTotal = 0;
 
   constructor(scene: THREE.Scene) {
-    // Rich warm-purple exponential distance fog
-    const fogColor = new THREE.Color(0x6c4b68);
-    scene.fog = new THREE.FogExp2(fogColor.getHex(), 0.0017);
+    const fogColor = new THREE.Color(FOG_BASE_HEX);
+    scene.fog = new THREE.FogExp2(FOG_BASE_HEX, FOG_DENSITY);
     scene.background = fogColor;
 
-    // 1. Procedural golden-hour sunset sky dome
+    // Golden-hour sunset sky dome
     const skyGeo = new THREE.SphereGeometry(1300, 40, 24);
     const skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
@@ -365,7 +540,7 @@ export class Environment {
     const skyDome = new THREE.Mesh(skyGeo, skyMat);
     this.group.add(skyDome);
 
-    // 2. Warm directional sunlight (soft shadows with bias -0.0005)
+    // Directional golden sunlight
     this.sunLight = new THREE.DirectionalLight(0xffb570, 2.9);
     this.sunLight.position.copy(SUN_DIRECTION).multiplyScalar(180);
     this.sunLight.castShadow = true;
@@ -382,11 +557,12 @@ export class Environment {
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    // Cool blue-violet HemisphereLight fill
+    // Cool blue-violet sky/ground fill
     this.hemiLight = new THREE.HemisphereLight(0x6e86d4, 0x5c363c, 0.98);
     scene.add(this.hemiLight);
 
-    // 3. Shimmering reflective river canyon
+    // Reflective river canyon
+    this.bridgeZUniform = [0, 0, 0, 0, 0];
     const waterGeo = new THREE.PlaneGeometry(108, 1560, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
     this.waterMat = new THREE.ShaderMaterial({
@@ -396,8 +572,10 @@ export class Environment {
         uTime: { value: 0 },
         uScrollZ: { value: 0 },
         uSunDir: { value: SUN_DIRECTION.clone() },
-        uFogColor: { value: fogColor.clone() },
-        uFogDensity: { value: 0.0017 },
+        uFogCool: { value: FOG_COOL.clone() },
+        uFogWarm: { value: FOG_WARM.clone() },
+        uFogDensity: { value: FOG_DENSITY },
+        uBridgeZ: { value: this.bridgeZUniform },
       },
     });
     const waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
@@ -411,6 +589,7 @@ export class Environment {
       metalness: 0.35,
       roughness: 0.65,
     });
+    applyDirectionalFog(bankMat);
     const leftBank = new THREE.Mesh(bankGeo, bankMat);
     leftBank.position.set(-54, 1.5, -560);
     leftBank.receiveShadow = true;
@@ -426,13 +605,14 @@ export class Environment {
       metalness: 0.15,
       roughness: 0.85,
     });
+    applyDirectionalFog(shelfMat);
     const leftShelf = new THREE.Mesh(shelfGeo, shelfMat);
     leftShelf.position.set(-295, 2, -560);
     const rightShelf = new THREE.Mesh(shelfGeo, shelfMat);
     rightShelf.position.set(295, 2, -560);
     this.group.add(leftShelf, rightShelf);
 
-    // 4. Instanced City Skyline
+    // Instanced city skyline
     const { map, roughnessMap } = createBuildingTextures();
     const buildingMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -441,6 +621,7 @@ export class Environment {
       roughness: 1.0,
       metalness: 0.62,
     });
+    applyDirectionalFog(buildingMat);
 
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 
@@ -506,6 +687,7 @@ export class Environment {
       metalness: 0.85,
       roughness: 0.35,
     });
+    applyDirectionalFog(antennaMat);
     this.antennaInst = new THREE.InstancedMesh(antennaGeo, antennaMat, this.antennaIndices.length);
     this.group.add(this.antennaInst);
 
@@ -517,16 +699,21 @@ export class Environment {
     this.beaconInst = new THREE.InstancedMesh(beaconGeo, beaconMat, this.antennaIndices.length);
     this.group.add(this.beaconInst);
 
-    // 5. Endless scrolling river bridges (InstancedMesh)
+    // Endless scrolling river bridges
     const bridgeCount = 5;
     const bridgeSpacing = WORLD_SPAN / bridgeCount;
     const deckClearances = [19, 24, 17.5, 25.5, 21];
     for (let i = 0; i < bridgeCount; i++) {
+      const deckY = deckClearances[i % deckClearances.length];
       this.bridges.push({
         z: -240 - i * bridgeSpacing,
-        deckY: deckClearances[i % deckClearances.length],
+        deckY,
         halfDepth: 5.5,
         halfWidth: 52,
+        pylonX: 42.5,
+        pylonHalfW: 2.4,
+        pylonTopY: deckY + 32,
+        underpassEligible: false,
         passed: false,
       });
     }
@@ -536,16 +723,19 @@ export class Environment {
       metalness: 0.68,
       roughness: 0.38,
     });
+    applyDirectionalFog(deckMat);
     const pylonMat = new THREE.MeshStandardMaterial({
       color: 0x8f8a88,
       metalness: 0.55,
       roughness: 0.42,
     });
+    applyDirectionalFog(pylonMat);
     const trussMat = new THREE.MeshStandardMaterial({
       color: 0x525763,
       metalness: 0.78,
       roughness: 0.32,
     });
+    applyDirectionalFog(trussMat);
     const lampMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(2.4, 1.55, 0.62),
       toneMapped: false,
@@ -567,32 +757,45 @@ export class Environment {
 
     this.group.add(this.bridgeDeckInst, this.bridgePylonInst, this.bridgeTrussInst, this.bridgeLampInst);
 
-    // 6. High-altitude sunset cumulus cloud layer (InstancedMesh)
-    const cloudGeo = new THREE.IcosahedronGeometry(1, 1);
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xf4c39b,
-      emissive: 0x6e3b46,
-      emissiveIntensity: 0.38,
-      roughness: 0.92,
-      metalness: 0.0,
-    });
+    // Soft FBM billboarded sunset clouds
     const cloudCount = 180;
+    const cloudGeo = new THREE.PlaneGeometry(1, 1);
+    const seeds = new Float32Array(cloudCount);
     for (let i = 0; i < cloudCount; i++) {
       const bankX = (rand() - 0.5) * 680;
-      const bankY = 112 + rand() * 68;
+      const bankY = 98 + rand() * 76;
       const bankZ = -WORLD_SPAN + WORLD_RECYCLE_Z + rand() * WORLD_SPAN;
+      const seed = rand();
+      seeds[i] = seed;
       this.clouds.push({
         x: bankX,
         y: bankY,
         z: bankZ,
-        sx: 22 + rand() * 44,
-        sy: 5 + rand() * 11,
-        sz: 16 + rand() * 34,
-        rotY: rand() * Math.PI,
-        rotZ: (rand() - 0.5) * 0.14,
+        sx: 68 + rand() * 92,
+        sy: 24 + rand() * 28,
+        seed,
       });
     }
-    this.cloudInst = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudCount);
+    cloudGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+
+    this.cloudMat = new THREE.ShaderMaterial({
+      vertexShader: CLOUD_VERT,
+      fragmentShader: CLOUD_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      uniforms: {
+        uSunDir: { value: SUN_DIRECTION.clone() },
+        uFogCool: { value: FOG_COOL.clone() },
+        uFogWarm: { value: FOG_WARM.clone() },
+        uFogDensity: { value: FOG_DENSITY },
+        uTime: { value: 0 },
+      },
+    });
+    this.cloudInst = new THREE.InstancedMesh(cloudGeo, this.cloudMat, cloudCount);
+    this.cloudInst.renderOrder = 2;
+    this.cloudInst.frustumCulled = false;
     this.group.add(this.cloudInst);
 
     scene.add(this.group);
@@ -606,6 +809,7 @@ export class Environment {
   public resetBridgesPassed(): void {
     for (let i = 0; i < this.bridges.length; i++) {
       this.bridges[i].passed = false;
+      this.bridges[i].underpassEligible = false;
     }
   }
 
@@ -616,6 +820,7 @@ export class Environment {
 
     this.waterMat.uniforms.uTime.value = this.elapsedTime;
     this.waterMat.uniforms.uScrollZ.value = this.scrollTotal;
+    this.cloudMat.uniforms.uTime.value = this.elapsedTime;
 
     // Scroll buildings
     for (let i = 0; i < this.buildings.length; i++) {
@@ -633,6 +838,7 @@ export class Environment {
       if (br.z > WORLD_RECYCLE_Z) {
         br.z -= WORLD_SPAN;
         br.passed = false;
+        br.underpassEligible = false;
       }
     }
 
@@ -701,6 +907,7 @@ export class Environment {
     let lIdx = 0;
     for (let i = 0; i < this.bridges.length; i++) {
       const br = this.bridges[i];
+      this.bridgeZUniform[i] = br.z;
 
       q.identity();
       p.set(0, br.deckY, br.z);
@@ -744,13 +951,12 @@ export class Environment {
     this.bridgeTrussInst.instanceMatrix.needsUpdate = true;
     this.bridgeLampInst.instanceMatrix.needsUpdate = true;
 
-    // Clouds
+    // Clouds (billboard orientation handled in vertex shader; scale encoded in instanceMatrix)
+    q.identity();
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
-      e.set(0, c.rotY, c.rotZ);
-      q.setFromEuler(e);
       p.set(c.x, c.y, c.z);
-      s.set(c.sx, c.sy, c.sz);
+      s.set(c.sx, c.sy, 1);
       m.compose(p, q, s);
       this.cloudInst.setMatrixAt(i, m);
     }

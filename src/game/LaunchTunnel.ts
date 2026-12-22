@@ -1,6 +1,144 @@
 import * as THREE from 'three';
 import { TUNNEL_CENTER_Y } from './types';
 
+interface TunnelTextures {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+}
+
+function createTunnelPanelTextures(repeatX: number, repeatY: number): TunnelTextures {
+  const size = 512;
+  let seed = 0x7b3e19;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const aCtx = albedoCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
+  // Base dark brushed gunmetal
+  aCtx.fillStyle = '#384152';
+  aCtx.fillRect(0, 0, size, size);
+  rCtx.fillStyle = '#9a9a9a';
+  rCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  // Staggered metallic bulkhead plates
+  const rows = [128, 128, 128, 128];
+  let y = 0;
+  for (let row = 0; row < rows.length; row++) {
+    const h = rows[row];
+    const cols = row % 2 === 0 ? 2 : 4;
+    const w = size / cols;
+    const offset = row % 2 === 0 ? 0 : w * 0.5;
+
+    for (let c = -1; c <= cols; c++) {
+      const x = c * w + offset;
+      const shade = 48 + Math.floor(rand() * 22);
+      aCtx.fillStyle = `rgb(${shade}, ${shade + 8}, ${shade + 20})`;
+      aCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
+
+      const rough = 128 + Math.floor(rand() * 44);
+      rCtx.fillStyle = `rgb(${rough}, ${rough}, ${rough})`;
+      rCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
+
+      const bump = 124 + Math.floor(rand() * 14);
+      bCtx.fillStyle = `rgb(${bump}, ${bump}, ${bump})`;
+      bCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
+
+      // Recessed panel seams
+      aCtx.strokeStyle = '#181d27';
+      aCtx.lineWidth = 3;
+      aCtx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+
+      bCtx.strokeStyle = '#323232';
+      bCtx.lineWidth = 3;
+      bCtx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+
+      rCtx.strokeStyle = '#ececec';
+      rCtx.lineWidth = 3;
+      rCtx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+
+      // Corner rivets
+      const inset = 11;
+      const pts: [number, number][] = [
+        [x + inset, y + inset],
+        [x + w - inset, y + inset],
+        [x + inset, y + h - inset],
+        [x + w - inset, y + h - inset],
+      ];
+      for (let p = 0; p < pts.length; p++) {
+        const [rx, ry] = pts[p];
+        aCtx.fillStyle = 'rgba(20, 24, 34, 0.7)';
+        aCtx.beginPath();
+        aCtx.arc(rx + 0.6, ry + 0.6, 2.2, 0, Math.PI * 2);
+        aCtx.fill();
+
+        aCtx.fillStyle = 'rgba(185, 198, 215, 0.45)';
+        aCtx.beginPath();
+        aCtx.arc(rx - 0.3, ry - 0.3, 1.5, 0, Math.PI * 2);
+        aCtx.fill();
+
+        bCtx.fillStyle = '#dcdcdc';
+        bCtx.beginPath();
+        bCtx.arc(rx, ry, 1.9, 0, Math.PI * 2);
+        bCtx.fill();
+
+        rCtx.fillStyle = '#686868';
+        rCtx.beginPath();
+        rCtx.arc(rx, ry, 1.9, 0, Math.PI * 2);
+        rCtx.fill();
+      }
+    }
+    y += h;
+  }
+
+  // Brushed directional metal grain
+  for (let i = 0; i < 650; i++) {
+    const gx = rand() * size;
+    const gy = rand() * size;
+    const gw = 16 + rand() * 58;
+    const alpha = 0.035 + rand() * 0.05;
+    aCtx.fillStyle = rand() > 0.5 ? `rgba(210,224,240,${alpha})` : `rgba(10,14,22,${alpha})`;
+    aCtx.fillRect(gx, gy, gw, 1);
+
+    bCtx.fillStyle = rand() > 0.5 ? 'rgba(155,155,155,0.22)' : 'rgba(102,102,102,0.22)';
+    bCtx.fillRect(gx, gy, gw, 1);
+  }
+
+  const configure = (canvas: HTMLCanvasElement, isColor: boolean): THREE.CanvasTexture => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = 4;
+    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  return {
+    map: configure(albedoCanvas, true),
+    roughnessMap: configure(roughCanvas, false),
+    bumpMap: configure(bumpCanvas, false),
+  };
+}
+
 export class LaunchTunnel {
   public readonly group = new THREE.Group();
 
@@ -17,21 +155,32 @@ export class LaunchTunnel {
     const centerZ = -16; // extends z = +26 (rear bulkhead) to z = -58 (exit aperture)
     const innerR = 7.4;
 
+    const wallTex = createTunnelPanelTextures(6, 10);
+    const floorTex = createTunnelPanelTextures(3, 16);
+
     const gunmetalMat = new THREE.MeshStandardMaterial({
-      color: 0x202630,
+      color: 0x8d97a8,
+      map: wallTex.map,
+      roughnessMap: wallTex.roughnessMap,
+      bumpMap: wallTex.bumpMap,
+      bumpScale: 0.035,
       metalness: 0.84,
-      roughness: 0.30,
+      roughness: 0.52,
       side: THREE.BackSide,
     });
     const frameMat = new THREE.MeshStandardMaterial({
       color: 0x171c25,
       metalness: 0.88,
-      roughness: 0.26,
+      roughness: 0.28,
     });
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x191f2a,
+      color: 0x7b8596,
+      map: floorTex.map,
+      roughnessMap: floorTex.roughnessMap,
+      bumpMap: floorTex.bumpMap,
+      bumpScale: 0.032,
       metalness: 0.82,
-      roughness: 0.34,
+      roughness: 0.56,
     });
 
     // Chamfered octagonal outer hull (viewed from inside)
@@ -70,9 +219,9 @@ export class LaunchTunnel {
     ribInst.instanceMatrix.needsUpdate = true;
     this.group.add(ribInst);
 
-    // Glowing cyan side guide rails along the floor edges
+    // Steel-cyan side guide rails along the floor edges
     this.sideStripMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.28, 1.9, 2.3),
+      color: new THREE.Color(0.20, 0.78, 0.92),
       toneMapped: false,
     });
     const railGeo = new THREE.BoxGeometry(0.18, 0.14, tunnelLen - 2);
@@ -90,13 +239,13 @@ export class LaunchTunnel {
     rightUpper.position.set(5.8, 2.2, centerZ);
     this.group.add(leftUpper, rightUpper);
 
-    // Sequential glowing cyan floor strips leading toward the sunset aperture
+    // Sequential floor strips leading toward the sunset aperture
     const stripGeo = new THREE.BoxGeometry(3.6, 0.08, 0.65);
     const chevronGeo = new THREE.BoxGeometry(2.2, 0.08, 0.34);
     const stripCount = 11;
     for (let i = 0; i < stripCount; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0.28, 1.85, 2.2),
+        color: new THREE.Color(0.16, 0.62, 0.74),
         toneMapped: false,
       });
       this.stripMats.push(mat);
@@ -124,7 +273,7 @@ export class LaunchTunnel {
     this.group.add(portalFrame);
 
     this.portalGlowMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.45, 2.1, 2.5),
+      color: new THREE.Color(0.20, 0.78, 0.92),
       toneMapped: false,
     });
     const portalRingGeo = new THREE.TorusGeometry(innerR - 0.65, 0.16, 6, 8);
@@ -154,22 +303,26 @@ export class LaunchTunnel {
   public update(dt: number, launchProgress: number, activeLaunch: boolean, speedScroll: number): void {
     this.time += dt;
 
-    // Sequential floor strip chase animation (slow pulse when idle, surging forward on launch)
+    // Sequential floor strip chase animation
     const chaseSpeed = activeLaunch ? 14.0 : 3.2;
-    const baseBoost = activeLaunch ? 1.0 + Math.min(launchProgress * 2.2, 1.4) : 0.9;
+    const launchRamp = activeLaunch ? 0.8 + Math.min(launchProgress, 1.0) * 0.2 : 1.0;
     const count = this.stripMats.length;
 
     for (let i = 0; i < count; i++) {
       const phase = (this.time * chaseSpeed - i * 0.55) % (Math.PI * 2);
       const pulse = Math.max(0, Math.sin(phase));
-      const intensity = (0.45 + pulse * (activeLaunch ? 3.8 : 1.5)) * baseBoost;
-      this.tempColor.setRGB(0.14 * intensity, 0.85 * intensity, 1.0 * intensity);
+      const intensity = activeLaunch
+        ? (0.65 + pulse * 1.4) * launchRamp
+        : 0.38 + pulse * 0.8;
+      this.tempColor.setRGB(0.20 * intensity, 0.78 * intensity, 0.92 * intensity);
       this.stripMats[i].color.copy(this.tempColor);
     }
 
-    const railInt = activeLaunch ? 2.4 + Math.sin(this.time * 28) * 0.5 : 1.35 + Math.sin(this.time * 2.8) * 0.25;
-    this.sideStripMat.color.setRGB(0.16 * railInt, 0.9 * railInt, 1.05 * railInt);
-    this.portalGlowMat.color.setRGB(0.24 * railInt, 0.95 * railInt, 1.15 * railInt);
+    const railInt = activeLaunch
+      ? 1.7 + Math.sin(this.time * 24) * 0.25
+      : 1.0 + Math.sin(this.time * 2.8) * 0.15;
+    this.sideStripMat.color.setRGB(0.20 * railInt, 0.78 * railInt, 0.92 * railInt);
+    this.portalGlowMat.color.setRGB(0.20 * railInt, 0.78 * railInt, 0.92 * railInt);
 
     // Push tunnel backward once launch ignition reaches catapult stage
     if (speedScroll > 0 && this.group.visible) {

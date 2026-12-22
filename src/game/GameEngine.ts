@@ -12,37 +12,110 @@ import { LaunchTunnel } from './LaunchTunnel';
 import {
   CANYON_HALF_WIDTH,
   GamePhase,
+  GameSettings,
+  GraphicsQuality,
   HudState,
+  LeaderboardEntry,
   MAX_ALT_Y,
   MIN_ALT_Y,
+  PilotGrade,
+  ThreatDirections,
   TUNNEL_CENTER_Y,
 } from './types';
 
 const LAUNCH_DURATION = 2.0;
 const ULT_DURATION = 1.5;
 const MISSILE_REACTOR_COST = 9;
+const DAMAGE_IFRAMES = 0.45;
+const BARREL_ROLL_DURATION = 0.38;
+const BARREL_ROLL_IFRAMES = 0.35;
+const BARREL_ROLL_COOLDOWN = 1.6;
+const DOUBLE_TAP_WINDOW_MS = 260;
+const GAMEOVER_INPUT_GRACE = 0.55;
+const BAY_ENV_INTENSITY = 0.16;
+const SUNSET_ENV_INTENSITY = 1.15;
+const BASE_EXPOSURE = 1.05;
 const BEST_SCORE_KEY = 'solaris_mk7_best';
+const SETTINGS_KEY = 'solaris_mk7_settings';
+const LEADERBOARD_KEY = 'solaris_mk7_leaderboard';
+
+const DEFAULT_SETTINGS: GameSettings = {
+  masterVolume: 0.45,
+  sfxVolume: 0.85,
+  mouseSensitivity: 1.0,
+  invertY: false,
+  graphicsQuality: 'high',
+};
+
+function loadSettings(): GameSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    const q = parsed.graphicsQuality;
+    const graphicsQuality: GraphicsQuality = q === 'low' || q === 'medium' || q === 'high' ? q : 'high';
+    return {
+      masterVolume: typeof parsed.masterVolume === 'number' ? THREE.MathUtils.clamp(parsed.masterVolume, 0, 1) : DEFAULT_SETTINGS.masterVolume,
+      sfxVolume: typeof parsed.sfxVolume === 'number' ? THREE.MathUtils.clamp(parsed.sfxVolume, 0, 1) : DEFAULT_SETTINGS.sfxVolume,
+      mouseSensitivity: typeof parsed.mouseSensitivity === 'number' ? THREE.MathUtils.clamp(parsed.mouseSensitivity, 0.4, 2.0) : DEFAULT_SETTINGS.mouseSensitivity,
+      invertY: Boolean(parsed.invertY),
+      graphicsQuality,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function loadLeaderboard(): LeaderboardEntry[] {
+  try {
+    const raw = localStorage.getItem(LEADERBOARD_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as LeaderboardEntry[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+function saveLeaderboard(entries: LeaderboardEntry[]): void {
+  try {
+    localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(entries.slice(0, 5)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function saveSettings(settings: GameSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
-  private readonly renderer: THREE.WebGLRenderer;
-  private readonly scene: THREE.Scene;
-  private readonly camera: THREE.PerspectiveCamera;
-  private readonly composer: EffectComposer;
-  private readonly bloomPass: UnrealBloomPass;
-  private readonly renderTarget: THREE.WebGLRenderTarget;
-
-  private readonly env: Environment;
-  private readonly tunnel: LaunchTunnel;
-  private readonly suit: ExoSuit;
-  private readonly combat: CombatSystem;
   private readonly audio: AudioEngine;
   private readonly hud: HudController;
+  private settings: GameSettings;
+
+  private renderer: THREE.WebGLRenderer | null = null;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private renderTarget: THREE.WebGLRenderTarget | null = null;
+  private useComposer = false;
+
+  private env!: Environment;
+  private tunnel!: LaunchTunnel;
+  private suit!: ExoSuit;
+  private combat!: CombatSystem;
 
   private phase: GamePhase = 'start';
   private launchTime = 0;
 
-  // Player physics state
   private readonly playerPos = new THREE.Vector3(0, TUNNEL_CENTER_Y - 1.3, 2);
   private vx = 0;
   private vy = 0;
@@ -53,18 +126,41 @@ export class GameEngine {
   private afterburnerActive = false;
   private prevAfterburner = false;
   private sonicBoomCooldown = 0;
+  private damageInvulnTimer = 0;
 
-  // Homing Multi-Missile state
   private missileScanning = false;
   private missileScanTimer = 0;
   private readonly missileLocks: LockTargetRef[] = [];
+  private readonly pendingMissiles: { target: LockTargetRef; side: 'left' | 'right'; tier: number }[] = [];
+  private pendingMissileTimer = 0;
 
-  // Dual-Laser Sweep Ultimate state
+  private prevVy = 0;
+  private boostKickZ = 0;
+  private smoothCamRoll = 0;
+
+  // Barrel roll & low-hull state
+  private barrelRollTimer = 0;
+  private barrelRollCooldown = 0;
+  private barrelRollDir = 1;
+  private lastTapLeftMs = 0;
+  private lastTapRightMs = 0;
+  private lowHullBeepTimer = 0;
+
+  // Production lifecycle, pause GPU idle, and post-run telemetry
+  private pauseRenderDirty = false;
+  private contextLost = false;
+  private gameOverInputGrace = 0;
+  private shotsFired = 0;
+  private shotsHit = 0;
+  private lowPasses = 0;
+  private pilotGrade: PilotGrade = 'C';
+  private leaderboard: LeaderboardEntry[] = [];
+  private readonly threatsScratch: ThreatDirections = { left: 0, right: 0, top: 0, bottom: 0 };
+
   private ultCharge = 0;
   private ultActive = false;
   private ultTime = 0;
 
-  // Combat / scoring state
   private score = 0;
   private bestScore = 0;
   private combo = 1;
@@ -75,7 +171,6 @@ export class GameEngine {
   private fireCooldown = 0;
   private nextPalm: 'left' | 'right' = 'left';
 
-  // Camera & juice
   private currentFov = 58;
   private shakeTrauma = 0;
   private damageFlash = 0;
@@ -85,8 +180,9 @@ export class GameEngine {
   private elapsed = 0;
   private sprayTimer = 0;
 
-  // Input state
   private readonly keys = new Set<string>();
+  private rawMouseX = 0;
+  private rawMouseY = 0;
   private mouseNdcX = 0;
   private mouseNdcY = 0;
   private mouseDown = false;
@@ -94,7 +190,6 @@ export class GameEngine {
   private width = window.innerWidth;
   private height = window.innerHeight;
 
-  // Scratch vectors (zero per-frame allocations)
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerVec = new THREE.Vector2();
   private readonly aimPoint = new THREE.Vector3();
@@ -107,15 +202,18 @@ export class GameEngine {
   private readonly beamDirR = new THREE.Vector3();
   private readonly camTargetPos = new THREE.Vector3();
   private readonly camLookAt = new THREE.Vector3();
-  private readonly hudState: HudState;
+  private hudState!: HudState;
 
   private rafId = 0;
   private lastTimestamp = 0;
+  private fatalFailed = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.width = window.innerWidth;
     this.height = window.innerHeight;
+    this.settings = loadSettings();
+    this.leaderboard = loadLeaderboard();
 
     try {
       const saved = localStorage.getItem(BEST_SCORE_KEY);
@@ -124,62 +222,58 @@ export class GameEngine {
       this.bestScore = 0;
     }
 
-    // 1. Strict WebGLRenderer configuration
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    const dpr = Math.min(window.devicePixelRatio, 2);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(this.width, this.height);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.audio = new AudioEngine();
+    this.audio.setMasterVolume(this.settings.masterVolume);
+    this.audio.setSfxVolume(this.settings.sfxVolume);
 
-    // 2. Scene & Camera
+    this.hud = new HudController({
+      onPlay: () => this.startLaunchSequence(),
+      onRestart: () => this.restartInstant(),
+      onResume: () => this.resumeGame(),
+      onToggleMute: () => this.audio.toggleMute(),
+      onSettingsChange: (next) => this.applySettings(next),
+    });
+    this.hud.syncSettings(this.settings);
+
+    const renderer = this.createRendererWithFallback(canvas);
+    if (!renderer) {
+      this.fatalFailed = true;
+      this.hud.showFatalError(
+        'WebGL could not be initialized on this browser or device. Enable hardware acceleration or switch to a WebGL-capable browser, then reload the page.'
+      );
+      return;
+    }
+    this.renderer = renderer;
+
+    const dpr = this.getTargetDpr();
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(this.width, this.height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = BASE_EXPOSURE;
+    renderer.shadowMap.enabled = this.settings.graphicsQuality !== 'low';
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, this.width / this.height, 0.5, 2200);
     this.camera.position.set(0, TUNNEL_CENTER_Y + 0.6, 12.2);
     this.camera.lookAt(0, TUNNEL_CENTER_Y - 0.5, -120);
 
-    // 3. PMREM Environment Map generated from the golden-hour sunset sky
-    const envMap = generateEnvironmentMap(this.renderer);
-    this.scene.environment = envMap;
-    this.scene.environmentIntensity = 1.15;
+    try {
+      const envMap = generateEnvironmentMap(renderer);
+      this.scene.environment = envMap;
+      // Start muted inside the dark cyan launch bay, ramping up on exit into the sunset.
+      this.scene.environmentIntensity = BAY_ENV_INTENSITY;
+    } catch {
+      this.scene.environmentIntensity = BAY_ENV_INTENSITY;
+    }
 
-    // 4. Post-processing: EffectComposer + HalfFloat MSAA + RenderPass + restrained UnrealBloomPass + OutputPass
-    this.renderTarget = new THREE.WebGLRenderTarget(
-      Math.max(1, Math.floor(this.width * dpr)),
-      Math.max(1, Math.floor(this.height * dpr)),
-      {
-        type: THREE.HalfFloatType,
-        samples: 4,
-      }
-    );
-    this.composer = new EffectComposer(this.renderer, this.renderTarget);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(this.width, this.height);
+    if (this.settings.graphicsQuality !== 'low') {
+      this.initComposerWithFallback(renderer, dpr);
+    }
 
-    const renderPass = new RenderPass(this.scene, this.camera);
-    this.composer.addPass(renderPass);
-
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.width, this.height),
-      0.42, // strength
-      0.3,  // radius
-      0.88  // threshold — only high-emissive core/flames/bolts/explosions/beams bloom
-    );
-    this.composer.addPass(this.bloomPass);
-
-    const outputPass = new OutputPass();
-    this.composer.addPass(outputPass);
-
-    // 5. Subsystems
-    this.audio = new AudioEngine();
     this.env = new Environment(this.scene);
+    this.env.sunLight.castShadow = this.settings.graphicsQuality !== 'low';
     this.tunnel = new LaunchTunnel(this.scene);
     this.suit = new ExoSuit(this.scene);
     this.suit.root.position.copy(this.playerPos);
@@ -206,32 +300,34 @@ export class GameEngine {
           const prev = this.ultCharge;
           this.ultCharge = Math.min(100, this.ultCharge + amount);
           if (prev < 100 && this.ultCharge >= 100) {
-            this.showBanner('DUAL LASER READY // PRESS Q', 1.8);
+            this.showBanner('TWIN SWEEP READY — PRESS Q', 1.8);
           }
         }
       },
       onPlayerHit: (damage) => this.applyDamage(damage),
+      onPickup: (armorRestore, reactorRestore) => {
+        this.armor = Math.min(100, this.armor + armorRestore);
+        this.reactor = Math.min(100, this.reactor + reactorRestore);
+        this.audio.playPickup();
+        this.showBanner(`NANITE REPAIR +${armorRestore}`, 1.4);
+      },
       onWaveChange: (wave) => {
         this.wave = wave;
         this.showBanner(`WAVE ${String(wave).padStart(2, '0')}`, 2.1);
       },
       onBanner: (text, duration) => this.showBanner(text, duration),
       onBossAlertAudio: () => this.audio.playBossAlert(),
+      onBossBeamAudio: () => this.audio.playBossBeam(),
       onShake: (amount) => {
         this.shakeTrauma = Math.min(1, this.shakeTrauma + amount);
       },
       onHitMarker: () => {
+        this.shotsHit++;
         this.hitMarker = 1.0;
         this.audio.playHit();
       },
       onExplosionAudio: (distanceScale) => this.audio.playExplosion(distanceScale),
       onEnemyLaserAudio: () => this.audio.playEnemyLaser(),
-    });
-
-    this.hud = new HudController({
-      onPlay: () => this.startLaunchSequence(),
-      onRestart: () => this.restartInstant(),
-      onToggleMute: () => this.audio.toggleMute(),
     });
 
     this.hudState = {
@@ -270,6 +366,18 @@ export class GameEngine {
       damageFlash: 0,
       bannerText: '',
       bannerAlpha: 0,
+      muted: this.audio.isMuted(),
+      rollReady: true,
+      rollCooldownRatio: 0,
+      threatLeft: 0,
+      threatRight: 0,
+      threatTop: 0,
+      threatBottom: 0,
+      lowHullWarning: false,
+      accuracyPct: 0,
+      lowPasses: 0,
+      pilotGrade: 'C',
+      leaderboard: this.leaderboard,
     };
 
     this.bindEvents();
@@ -277,6 +385,122 @@ export class GameEngine {
 
     this.lastTimestamp = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private createRendererWithFallback(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null {
+    const attempts: THREE.WebGLRendererParameters[] = [
+      { canvas, antialias: true, powerPreference: 'high-performance' },
+      { canvas, antialias: true, powerPreference: 'default' },
+      { canvas, antialias: false },
+    ];
+    for (let i = 0; i < attempts.length; i++) {
+      try {
+        return new THREE.WebGLRenderer(attempts[i]);
+      } catch {
+        // try next fallback configuration
+      }
+    }
+    return null;
+  }
+
+  private initComposerWithFallback(renderer: THREE.WebGLRenderer, dpr: number): void {
+    const rtWidth = Math.max(1, Math.floor(this.width * dpr));
+    const rtHeight = Math.max(1, Math.floor(this.height * dpr));
+    const configs: THREE.RenderTargetOptions[] = [
+      { type: THREE.HalfFloatType, samples: 4 },
+      { type: THREE.HalfFloatType, samples: 0 },
+      { type: THREE.UnsignedByteType, samples: 0 },
+    ];
+
+    for (let i = 0; i < configs.length; i++) {
+      let rt: THREE.WebGLRenderTarget | null = null;
+      try {
+        rt = new THREE.WebGLRenderTarget(rtWidth, rtHeight, configs[i]);
+        const composer = new EffectComposer(renderer, rt);
+        composer.setPixelRatio(dpr);
+        composer.setSize(this.width, this.height);
+        composer.addPass(new RenderPass(this.scene, this.camera));
+
+        const bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(this.width, this.height),
+          0.42,
+          0.3,
+          0.88
+        );
+        composer.addPass(bloomPass);
+        composer.addPass(new OutputPass());
+
+        this.renderTarget = rt;
+        this.composer = composer;
+        this.bloomPass = bloomPass;
+        this.useComposer = true;
+        return;
+      } catch {
+        rt?.dispose();
+        this.composer = null;
+        this.bloomPass = null;
+        this.renderTarget = null;
+      }
+    }
+
+    this.useComposer = false;
+  }
+
+  private getTargetDpr(): number {
+    const nativeDpr = window.devicePixelRatio || 1;
+    if (this.settings.graphicsQuality === 'low') return 1;
+    if (this.settings.graphicsQuality === 'medium') return Math.min(nativeDpr, 1.5);
+    return Math.min(nativeDpr, 2);
+  }
+
+  private applyGraphicsQuality(): void {
+    if (!this.renderer) return;
+    const dpr = this.getTargetDpr();
+    const isLow = this.settings.graphicsQuality === 'low';
+
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(this.width, this.height);
+    this.renderer.shadowMap.enabled = !isLow;
+    if (this.env) {
+      this.env.sunLight.castShadow = !isLow;
+    }
+
+    if (isLow) {
+      this.useComposer = false;
+    } else if (!this.composer) {
+      this.initComposerWithFallback(this.renderer, dpr);
+    } else {
+      this.useComposer = true;
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(this.width, this.height);
+      this.bloomPass?.resolution.set(this.width, this.height);
+    }
+    this.pauseRenderDirty = true;
+  }
+
+  private applySettings(next: GameSettings): void {
+    const prevQuality = this.settings.graphicsQuality;
+    this.settings = {
+      masterVolume: THREE.MathUtils.clamp(next.masterVolume, 0, 1),
+      sfxVolume: THREE.MathUtils.clamp(next.sfxVolume, 0, 1),
+      mouseSensitivity: THREE.MathUtils.clamp(next.mouseSensitivity, 0.4, 2.0),
+      invertY: Boolean(next.invertY),
+      graphicsQuality: next.graphicsQuality,
+    };
+    this.audio.setMasterVolume(this.settings.masterVolume);
+    this.audio.setSfxVolume(this.settings.sfxVolume);
+    this.updateAimFromRawMouse();
+    if (prevQuality !== this.settings.graphicsQuality) {
+      this.applyGraphicsQuality();
+    }
+    saveSettings(this.settings);
+  }
+
+  private updateAimFromRawMouse(): void {
+    const exp = 1 / this.settings.mouseSensitivity;
+    this.mouseNdcX = Math.sign(this.rawMouseX) * Math.pow(Math.abs(this.rawMouseX), exp);
+    const yRaw = this.settings.invertY ? -this.rawMouseY : this.rawMouseY;
+    this.mouseNdcY = Math.sign(yRaw) * Math.pow(Math.abs(yRaw), exp);
   }
 
   private bindEvents(): void {
@@ -288,12 +512,43 @@ export class GameEngine {
     window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
 
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    cancelAnimationFrame(this.rafId);
+    this.audio.setPaused(true);
+    this.hud.showFatalError(
+      'WebGL graphics context was interrupted by the system. Waiting for automatic recovery — or reload if this persists.'
+    );
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.hud.hideFatalError();
+    if (this.renderer) {
+      this.renderTarget?.dispose();
+      this.renderTarget = null;
+      this.composer = null;
+      this.bloomPass = null;
+      this.applyGraphicsQuality();
+    }
+    if (this.phase === 'playing') {
+      this.pauseGame();
+    }
+    this.lastTimestamp = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
   private handleResize = (): void => {
+    if (!this.renderer) return;
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio, 2);
+    const dpr = this.getTargetDpr();
 
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
@@ -301,9 +556,12 @@ export class GameEngine {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height);
 
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(this.width, this.height);
-    this.bloomPass.resolution.set(this.width, this.height);
+    if (this.composer && this.bloomPass) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(this.width, this.height);
+      this.bloomPass.resolution.set(this.width, this.height);
+    }
+    this.pauseRenderDirty = true;
   };
 
   private handleContextMenu = (e: MouseEvent): void => {
@@ -323,16 +581,51 @@ export class GameEngine {
     }
     this.keys.add(code);
 
+    if (code === 'KeyM') {
+      this.audio.toggleMute();
+      return;
+    }
+
+    if (code === 'Escape' || code === 'KeyP') {
+      if (this.phase === 'playing') {
+        this.pauseGame();
+      } else if (this.phase === 'paused') {
+        this.resumeGame();
+      }
+      return;
+    }
+
     if (this.phase === 'start' && (code === 'Enter' || code === 'Space')) {
       this.startLaunchSequence();
-    } else if (this.phase === 'gameover' && (code === 'KeyR' || code === 'Enter' || code === 'Space')) {
+    } else if (
+      this.phase === 'gameover' &&
+      this.gameOverInputGrace <= 0 &&
+      (code === 'KeyR' || code === 'Enter' || code === 'Space')
+    ) {
       this.restartInstant();
-    } else if (this.phase === 'playing' && code === 'KeyQ') {
-      this.tryActivateUltimate();
-    } else if (code === 'KeyM') {
-      const muted = this.audio.toggleMute();
-      const icon = document.getElementById('mute-icon');
-      if (icon) icon.textContent = muted ? 'OFF' : 'SND';
+    } else if (this.phase === 'playing') {
+      if (code === 'KeyQ') {
+        this.tryActivateUltimate();
+      } else if (code === 'KeyC' && !e.repeat) {
+        const dir = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? -1 : 1;
+        this.tryBarrelRoll(dir);
+      } else if (!e.repeat && (code === 'KeyA' || code === 'ArrowLeft')) {
+        const now = performance.now();
+        if (now - this.lastTapLeftMs <= DOUBLE_TAP_WINDOW_MS) {
+          this.tryBarrelRoll(-1);
+          this.lastTapLeftMs = 0;
+        } else {
+          this.lastTapLeftMs = now;
+        }
+      } else if (!e.repeat && (code === 'KeyD' || code === 'ArrowRight')) {
+        const now = performance.now();
+        if (now - this.lastTapRightMs <= DOUBLE_TAP_WINDOW_MS) {
+          this.tryBarrelRoll(1);
+          this.lastTapRightMs = 0;
+        } else {
+          this.lastTapRightMs = now;
+        }
+      }
     }
   };
 
@@ -341,11 +634,16 @@ export class GameEngine {
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
-    this.mouseNdcX = (e.clientX / Math.max(1, this.width)) * 2 - 1;
-    this.mouseNdcY = -((e.clientY / Math.max(1, this.height)) * 2 - 1);
+    this.rawMouseX = THREE.MathUtils.clamp((e.clientX / Math.max(1, this.width)) * 2 - 1, -1, 1);
+    this.rawMouseY = THREE.MathUtils.clamp(-((e.clientY / Math.max(1, this.height)) * 2 - 1), -1, 1);
+    this.updateAimFromRawMouse();
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
+    if (this.phase === 'paused') return;
+    if ((e.target as HTMLElement | null)?.closest('button, input, select, label')) {
+      return;
+    }
     this.audio.unlock();
     if (e.button === 0) {
       this.mouseDown = true;
@@ -366,11 +664,44 @@ export class GameEngine {
     this.keys.clear();
     this.mouseDown = false;
     this.rightMouseDown = false;
+    if (this.phase === 'playing') {
+      this.pauseGame();
+    }
   };
 
+  private handleVisibilityChange = (): void => {
+    if (document.hidden && this.phase === 'playing') {
+      this.keys.clear();
+      this.mouseDown = false;
+      this.rightMouseDown = false;
+      this.pauseGame();
+    }
+  };
+
+  public pauseGame(): void {
+    if (this.phase !== 'playing') return;
+    this.phase = 'paused';
+    this.pauseRenderDirty = true;
+    this.mouseDown = false;
+    this.rightMouseDown = false;
+    this.missileScanning = false;
+    this.missileLocks.length = 0;
+    this.pendingMissiles.length = 0;
+    this.keys.clear();
+    this.audio.setPaused(true);
+  }
+
+  public resumeGame(): void {
+    if (this.phase !== 'paused') return;
+    this.phase = 'playing';
+    this.lastTimestamp = performance.now();
+    this.audio.setPaused(false);
+  }
+
   public startLaunchSequence(): void {
-    if (this.phase !== 'start') return;
+    if (this.fatalFailed || this.phase !== 'start') return;
     this.audio.unlock();
+    this.audio.setPaused(false);
     this.audio.playLaunchIgnition();
 
     this.phase = 'launching';
@@ -379,6 +710,10 @@ export class GameEngine {
     this.vx = 0;
     this.vy = 0;
     this.forwardSpeed = 0;
+    this.scene.environmentIntensity = BAY_ENV_INTENSITY;
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = BASE_EXPOSURE;
+    }
     this.suit.root.position.copy(this.playerPos);
     this.suit.resetContrails();
     this.tunnel.reset();
@@ -387,7 +722,9 @@ export class GameEngine {
   }
 
   public restartInstant(): void {
+    if (this.fatalFailed) return;
     this.audio.unlock();
+    this.audio.setPaused(false);
     this.phase = 'playing';
     this.tunnel.group.visible = false;
     this.playerPos.set(0, 28, 0);
@@ -395,12 +732,15 @@ export class GameEngine {
     this.vy = 0;
     this.forwardSpeed = 105;
     this.currentFov = 72;
+    this.scene.environmentIntensity = SUNSET_ENV_INTENSITY;
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = BASE_EXPOSURE;
+    }
     this.suit.root.position.copy(this.playerPos);
     this.suit.resetContrails();
     this.env.resetBridgesPassed();
     this.resetStats();
-    this.combat.reset();
-    this.showBanner('WAVE 01', 1.9);
+    this.combat.reset(true);
   }
 
   private resetStats(): void {
@@ -410,9 +750,24 @@ export class GameEngine {
     this.afterburnerActive = false;
     this.prevAfterburner = false;
     this.sonicBoomCooldown = 0;
+    this.damageInvulnTimer = 0;
+    this.nextPalm = 'left';
     this.missileScanning = false;
     this.missileScanTimer = 0;
     this.missileLocks.length = 0;
+    this.pendingMissiles.length = 0;
+    this.pendingMissileTimer = 0;
+    this.prevVy = 0;
+    this.boostKickZ = 0;
+    this.smoothCamRoll = 0;
+    this.barrelRollTimer = 0;
+    this.barrelRollCooldown = 0;
+    this.lowHullBeepTimer = 0;
+    this.gameOverInputGrace = 0;
+    this.shotsFired = 0;
+    this.shotsHit = 0;
+    this.lowPasses = 0;
+    this.pilotGrade = 'C';
     this.ultCharge = 0;
     this.ultActive = false;
     this.ultTime = 0;
@@ -437,36 +792,58 @@ export class GameEngine {
     this.ultCharge = 0;
     this.missileScanning = false;
     this.missileLocks.length = 0;
+    this.pendingMissiles.length = 0;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
     this.audio.playUltimateSweep();
-    this.showBanner('DUAL-LASER SWEEP ENGAGED', 1.5);
+    this.showBanner('TWIN SWEEP ENGAGED', 1.5);
   }
 
   private releaseMissileSalvo(): void {
     if (this.missileLocks.length === 0) return;
 
-    const maxAffordable = Math.max(1, Math.floor(this.reactor / MISSILE_REACTOR_COST));
+    const maxAffordable = Math.floor(this.reactor / MISSILE_REACTOR_COST);
+    if (maxAffordable < 1) {
+      this.missileLocks.length = 0;
+      return;
+    }
+
     const count = Math.min(this.missileLocks.length, maxAffordable);
-
     for (let i = 0; i < count; i++) {
-      const target = this.missileLocks[i];
-      const side: 'left' | 'right' = i % 2 === 0 ? 'left' : 'right';
-      const sideSign = side === 'left' ? -1 : 1;
-      const tier = Math.floor(i / 2);
-
-      this.suit.getShoulderPodWorldPosition(side, this.podOrigin);
-      this.missileLaunchVel.set(
-        sideSign * (24 + tier * 14),
-        18 + tier * 11,
-        -52
-      );
-      this.combat.fireHomingMissile(this.podOrigin, this.missileLaunchVel, target);
+      this.pendingMissiles.push({
+        target: this.missileLocks[i],
+        side: i % 2 === 0 ? 'left' : 'right',
+        tier: Math.floor(i / 2),
+      });
     }
 
     this.reactor = Math.max(0, this.reactor - count * MISSILE_REACTOR_COST);
-    this.audio.playMissileLaunch(count);
-    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.16);
+    this.pendingMissileTimer = 0;
     this.missileLocks.length = 0;
+  }
+
+  private processPendingMissiles(dt: number): void {
+    if (this.pendingMissiles.length === 0) return;
+    this.pendingMissileTimer -= dt;
+    if (this.pendingMissileTimer > 0) return;
+
+    const next = this.pendingMissiles.shift();
+    if (!next) return;
+
+    const sideSign = next.side === 'left' ? -1 : 1;
+    this.suit.root.updateMatrixWorld(true);
+    this.suit.getShoulderPodWorldPosition(next.side, this.podOrigin);
+    this.suit.triggerPodRecoil(next.side);
+
+    // Stage-1 softer outward/upward pod ejection coast before motor ignition
+    this.missileLaunchVel.set(
+      sideSign * (15 + next.tier * 7),
+      12 + next.tier * 6,
+      -34
+    );
+    this.combat.fireHomingMissile(this.podOrigin, this.missileLaunchVel, next.target);
+    this.audio.playMissileLaunch(1);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.085);
+    this.pendingMissileTimer = 0.07;
   }
 
   private showBanner(text: string, duration: number): void {
@@ -475,7 +852,8 @@ export class GameEngine {
   }
 
   private applyDamage(amount: number): void {
-    if (this.phase !== 'playing' || this.ultActive) return;
+    if (this.phase !== 'playing' || this.ultActive || this.damageInvulnTimer > 0) return;
+    this.damageInvulnTimer = DAMAGE_IFRAMES;
     this.armor = Math.max(0, this.armor - amount);
     this.damageFlash = 0.85;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.52);
@@ -487,14 +865,46 @@ export class GameEngine {
     }
   }
 
+  private tryBarrelRoll(dir: number): void {
+    if (this.ultActive || this.barrelRollTimer > 0 || this.barrelRollCooldown > 0) return;
+    this.barrelRollDir = dir >= 0 ? 1 : -1;
+    this.barrelRollTimer = BARREL_ROLL_DURATION;
+    this.barrelRollCooldown = BARREL_ROLL_COOLDOWN;
+    this.damageInvulnTimer = Math.max(this.damageInvulnTimer, BARREL_ROLL_IFRAMES);
+    this.vx = this.barrelRollDir * 82;
+    this.audio.playBarrelRoll();
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
+  }
+
+  private computePilotGrade(accuracyPct: number): PilotGrade {
+    const metric = this.score + this.wave * 1500 + this.lowPasses * 450 + accuracyPct * 28;
+    if (metric >= 24000) return 'S';
+    if (metric >= 12000) return 'A';
+    if (metric >= 5500) return 'B';
+    return 'C';
+  }
+
   private triggerGameOver(): void {
     this.phase = 'gameover';
+    this.gameOverInputGrace = GAMEOVER_INPUT_GRACE;
     this.mouseDown = false;
     this.rightMouseDown = false;
     this.afterburnerActive = false;
     this.ultActive = false;
     this.missileScanning = false;
     this.missileLocks.length = 0;
+    this.pendingMissiles.length = 0;
+
+    const accuracyPct = this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0;
+    this.pilotGrade = this.computePilotGrade(accuracyPct);
+    this.leaderboard = [
+      ...this.leaderboard,
+      { score: Math.floor(this.score), wave: this.wave, grade: this.pilotGrade, accuracy: accuracyPct },
+    ]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5);
+    saveLeaderboard(this.leaderboard);
+
     this.combat.spawnExplosion(this.playerPos.x, this.playerPos.y, this.playerPos.z, 1.8);
     this.audio.playExplosion(1.0);
     try {
@@ -504,26 +914,53 @@ export class GameEngine {
     }
   }
 
+  private renderFrame(): void {
+    if (!this.renderer) return;
+    if (this.useComposer && this.composer) {
+      try {
+        this.composer.render();
+        return;
+      } catch {
+        this.useComposer = false;
+      }
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
   private loop = (timestamp: number): void => {
+    if (this.contextLost) return;
     this.rafId = requestAnimationFrame(this.loop);
 
     const rawDt = (timestamp - this.lastTimestamp) * 0.001;
     this.lastTimestamp = timestamp;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
-    this.elapsed += dt;
-
-    // Decay HUD/juice timers
-    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 1.9);
-    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
-    this.hitMarker = Math.max(0, this.hitMarker - dt * 4.8);
-    this.sonicBoomCooldown = Math.max(0, this.sonicBoomCooldown - dt);
-    if (this.bannerTimer > 0) {
-      this.bannerTimer = Math.max(0, this.bannerTimer - dt);
-    }
 
     let lockedTarget = false;
     let lockX = 0;
     let lockY = 0;
+
+    if (this.phase === 'paused') {
+      // Idle GPU while paused: render only once on entering pause or on resize/quality change
+      if (this.pauseRenderDirty) {
+        this.pauseRenderDirty = false;
+        this.renderFrame();
+      }
+      this.syncHudState(false, 0, 0);
+      this.hud.update(this.hudState);
+      return;
+    }
+
+    this.elapsed += dt;
+    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 1.9);
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
+    this.hitMarker = Math.max(0, this.hitMarker - dt * 4.8);
+    this.sonicBoomCooldown = Math.max(0, this.sonicBoomCooldown - dt);
+    this.damageInvulnTimer = Math.max(0, this.damageInvulnTimer - dt);
+    this.gameOverInputGrace = Math.max(0, this.gameOverInputGrace - dt);
+    this.barrelRollCooldown = Math.max(0, this.barrelRollCooldown - dt);
+    if (this.bannerTimer > 0) {
+      this.bannerTimer = Math.max(0, this.bannerTimer - dt);
+    }
 
     if (this.phase === 'start') {
       this.updateStartPhase(dt);
@@ -537,7 +974,7 @@ export class GameEngine {
     } else {
       this.forwardSpeed = THREE.MathUtils.lerp(this.forwardSpeed, 22, dt * 1.8);
       this.env.update(dt, this.forwardSpeed);
-      this.combat.update(dt, this.playerPos, false);
+      this.combat.update(dt, this.playerPos, false, this.camera.quaternion);
       this.camTargetPos.set(Math.sin(this.elapsed * 0.35) * 14, 24, 22);
       this.camera.position.lerp(this.camTargetPos, dt * 2.2);
       this.camLookAt.set(0, 14, -90);
@@ -545,10 +982,12 @@ export class GameEngine {
       this.audio.updateEngine(0.1, false, false);
     }
 
-    // Render with selective bloom
-    this.composer.render();
+    this.renderFrame();
+    this.syncHudState(lockedTarget, lockX, lockY);
+    this.hud.update(this.hudState);
+  };
 
-    // Update HUD state
+  private syncHudState(lockedTarget: boolean, lockX: number, lockY: number): void {
     const bannerAlpha =
       this.bannerTimer <= 0
         ? 0
@@ -587,12 +1026,30 @@ export class GameEngine {
     this.hudState.damageFlash = this.damageFlash;
     this.hudState.bannerText = this.bannerText;
     this.hudState.bannerAlpha = bannerAlpha;
+    this.hudState.muted = this.audio.isMuted();
+    this.hudState.rollReady = this.barrelRollCooldown <= 0 && this.barrelRollTimer <= 0;
+    this.hudState.rollCooldownRatio = THREE.MathUtils.clamp(this.barrelRollCooldown / BARREL_ROLL_COOLDOWN, 0, 1);
 
-    this.hud.update(this.hudState);
-  };
+    this.combat.getThreats(this.threatsScratch);
+    this.hudState.threatLeft = this.threatsScratch.left;
+    this.hudState.threatRight = this.threatsScratch.right;
+    this.hudState.threatTop = this.threatsScratch.top;
+    this.hudState.threatBottom = this.threatsScratch.bottom;
+    this.hudState.lowHullWarning = this.phase === 'playing' && this.armor > 0 && this.armor < 30;
+    this.hudState.accuracyPct =
+      this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0;
+    this.hudState.lowPasses = this.lowPasses;
+    this.hudState.pilotGrade = this.pilotGrade;
+    this.hudState.leaderboard = this.leaderboard;
+  }
 
   private updateStartPhase(dt: number): void {
     this.forwardSpeed = 16;
+    this.scene.environmentIntensity = BAY_ENV_INTENSITY;
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = BASE_EXPOSURE;
+    }
+
     this.env.update(dt, this.forwardSpeed);
     this.tunnel.update(dt, 0, false, 0);
 
@@ -612,6 +1069,20 @@ export class GameEngine {
   private updateLaunchPhase(dt: number): void {
     this.launchTime += dt;
     const p = Math.min(1, this.launchTime / LAUNCH_DURATION);
+
+    // Ramp environment reflection smoothly from dark launch bay into golden-hour sky.
+    const envBlend = THREE.MathUtils.smoothstep(p, 0.66, 0.86);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(
+      BAY_ENV_INTENSITY,
+      SUNSET_ENV_INTENSITY,
+      envBlend
+    );
+
+    // Subtle iris exposure flash as the suit breaks through the tunnel exit into sunlight.
+    if (this.renderer) {
+      const flash = Math.exp(-Math.pow((p - 0.74) / 0.085, 2));
+      this.renderer.toneMappingExposure = BASE_EXPOSURE + flash * 0.33;
+    }
 
     let tunnelScroll = 0;
     let targetFov = 58;
@@ -660,25 +1131,29 @@ export class GameEngine {
     this.tunnel.update(dt, p, true, tunnelScroll);
     this.suit.root.position.copy(this.playerPos);
     this.suit.update(dt, 'launching', p, 0, 0, this.forwardSpeed, p >= 0.32 && p < 0.78, this.camera);
-    this.combat.update(dt, this.playerPos, false);
+    this.combat.update(dt, this.playerPos, false, this.camera.quaternion);
     this.audio.updateEngine(Math.min(1, this.forwardSpeed / 180), p >= 0.32 && p < 0.78, true);
 
     if (p >= 1) {
       this.phase = 'playing';
+      this.scene.environmentIntensity = SUNSET_ENV_INTENSITY;
+      if (this.renderer) {
+        this.renderer.toneMappingExposure = BASE_EXPOSURE;
+      }
       this.playerPos.set(0, TUNNEL_CENTER_Y - 1.3, 0);
-      this.combat.reset();
-      this.combat.startWave1();
+      this.combat.reset(true);
     }
   }
 
   private updatePlayingPhase(dt: number): { locked: boolean; screenX: number; screenY: number } {
-    // Advance Dual-Laser Sweep Ultimate timer & cinematic slow-mo time scale
     let ultProgress = 0;
     let timeScale = 1.0;
+    this.processPendingMissiles(dt);
+
     if (this.ultActive) {
       this.ultTime += dt;
       ultProgress = Math.min(1, this.ultTime / ULT_DURATION);
-      timeScale = 0.32; // Cinematic slow-mo during the 1.5s hover spin sweep
+      timeScale = 0.32;
       this.shakeTrauma = Math.max(this.shakeTrauma, 0.28);
       if (this.ultTime >= ULT_DURATION) {
         this.ultActive = false;
@@ -688,7 +1163,6 @@ export class GameEngine {
 
     const worldDt = dt * timeScale;
 
-    // Combo decay timer
     if (this.combo > 1) {
       this.comboTimer -= worldDt;
       if (this.comboTimer <= 0) {
@@ -697,13 +1171,13 @@ export class GameEngine {
       }
     }
 
-    // 1. Flight Controls (W/S altitude/pitch, A/D strafe/bank, Shift supersonic afterburner)
     let moveX = 0;
     let moveY = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveY += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveY -= 1;
+    if (this.settings.invertY) moveY = -moveY;
 
     const shiftHeld = !this.ultActive && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
     if (shiftHeld && !this.overheated && this.reactor > 1) {
@@ -721,20 +1195,42 @@ export class GameEngine {
       }
     }
 
-    // Sonic boom thump on Shift boost ignition
     if (this.afterburnerActive && !this.prevAfterburner && this.sonicBoomCooldown <= 0) {
       this.audio.playSonicBoom();
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+      this.boostKickZ = 1.65;
       this.sonicBoomCooldown = 0.7;
     }
     this.prevAfterburner = this.afterburnerActive;
+    this.boostKickZ = THREE.MathUtils.lerp(this.boostKickZ, 0, Math.min(1, dt * 4.8));
+
+    // Low-hull restrained warning chime (< 30% armor)
+    if (this.armor > 0 && this.armor < 30) {
+      this.lowHullBeepTimer -= dt;
+      if (this.lowHullBeepTimer <= 0) {
+        this.audio.playLowHullBeep();
+        this.lowHullBeepTimer = 2.4;
+      }
+    } else {
+      this.lowHullBeepTimer = 0;
+    }
+
+    // Evasive 360-degree barrel roll state
+    let barrelRollAngle = 0;
+    if (this.barrelRollTimer > 0) {
+      this.barrelRollTimer = Math.max(0, this.barrelRollTimer - dt);
+      const rollP = 1 - this.barrelRollTimer / BARREL_ROLL_DURATION;
+      barrelRollAngle = -this.barrelRollDir * rollP * Math.PI * 2;
+    }
 
     const agility = this.afterburnerActive ? 1.24 : this.ultActive ? 0.45 : 1.0;
-    const targetVx = moveX * 52 * agility;
+    const targetVx = this.barrelRollTimer > 0 ? this.barrelRollDir * 82 : moveX * 52 * agility;
     const targetVy = moveY * 42 * agility;
-    const accel = Math.min(1, dt * 8.5);
+    const accel = Math.min(1, dt * (this.barrelRollTimer > 0 ? 14 : 8.5));
     this.vx += (targetVx - this.vx) * accel;
     this.vy += (targetVy - this.vy) * accel;
+    const ay = (this.vy - this.prevVy) / Math.max(dt, 0.001);
+    this.prevVy = this.vy;
 
     this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x + this.vx * dt, -CANYON_HALF_WIDTH, CANYON_HALF_WIDTH);
     this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.vy * dt, MIN_ALT_Y, MAX_ALT_Y);
@@ -743,13 +1239,11 @@ export class GameEngine {
     const targetForward = this.ultActive ? 30 : this.afterburnerActive ? 196 : 74;
     this.forwardSpeed = THREE.MathUtils.lerp(this.forwardSpeed, targetForward, Math.min(1, dt * 4.8));
 
-    // Smooth FOV surge (65 -> 86 on Shift, cinematic 76 during Dual-Laser Sweep)
     const targetFov = this.ultActive ? 76 : this.afterburnerActive ? 86 : 65;
     this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, Math.min(1, dt * 5.8));
     this.camera.fov = this.currentFov;
     this.camera.updateProjectionMatrix();
 
-    // Update suit & world
     this.suit.root.position.copy(this.playerPos);
     this.suit.update(
       dt,
@@ -761,14 +1255,17 @@ export class GameEngine {
       this.afterburnerActive,
       this.camera,
       this.missileScanning,
-      ultProgress
+      ultProgress,
+      this.mouseNdcX,
+      this.mouseNdcY,
+      ay,
+      barrelRollAngle
     );
     this.env.update(worldDt, this.forwardSpeed);
     if (this.tunnel.group.visible) {
       this.tunnel.update(worldDt, 1, false, this.forwardSpeed * 1.15);
     }
 
-    // Water skim spray when flying low over the river
     if (this.playerPos.y < 8.5) {
       this.sprayTimer -= dt;
       if (this.sprayTimer <= 0) {
@@ -777,37 +1274,86 @@ export class GameEngine {
       }
     }
 
-    // Bridge underpass bonus & deck collision check
+    // Bridge deck, pylon, and diagonal stay collisions plus strict underpass bonus check.
     const bridges = this.env.getBridges();
     for (let i = 0; i < bridges.length; i++) {
       const br = bridges[i];
-      if (br.z > -br.halfDepth - 1.5 && br.z < br.halfDepth + 1.5) {
+      const inBridgeSpan =
+        br.z > this.playerPos.z - br.halfDepth - 1.5 &&
+        br.z < this.playerPos.z + br.halfDepth + 1.5;
+
+      if (inBridgeSpan) {
+        if (this.playerPos.y < br.deckY - 1.6) {
+          br.underpassEligible = true;
+        }
+
+        // Deck graze / collision
         if (Math.abs(this.playerPos.y - br.deckY) < 2.2) {
           this.playerPos.y = this.playerPos.y < br.deckY ? br.deckY - 2.6 : br.deckY + 2.6;
           this.applyDamage(12);
         }
+
+        // Twin pylon collision (x = ±br.pylonX)
+        const absX = Math.abs(this.playerPos.x);
+        if (
+          this.playerPos.y < br.pylonTopY &&
+          absX > br.pylonX - br.pylonHalfW - 1.2 &&
+          absX < br.pylonX + br.pylonHalfW + 1.2
+        ) {
+          const sign = this.playerPos.x >= 0 ? 1 : -1;
+          this.playerPos.x = sign * (br.pylonX - br.pylonHalfW - 1.8);
+          this.vx = -sign * 14;
+          this.applyDamage(16);
+        }
+
+        // Diagonal suspension stay envelope near pylons
+        if (this.playerPos.y > br.deckY + 1.2 && this.playerPos.y < br.deckY + 24 && absX > 18 && absX < 41) {
+          const slopeY = br.deckY + ((absX - 18) / 23) * 20;
+          const dy = this.playerPos.y - slopeY;
+          if (Math.abs(dy) < 1.8) {
+            const pushSignY = dy >= 0 ? 1 : -1;
+            const signX = this.playerPos.x >= 0 ? 1 : -1;
+            this.playerPos.y = THREE.MathUtils.clamp(slopeY + pushSignY * 2.3, MIN_ALT_Y, MAX_ALT_Y);
+            this.playerPos.x = THREE.MathUtils.clamp(
+              this.playerPos.x - signX * 1.4,
+              -CANYON_HALF_WIDTH,
+              CANYON_HALF_WIDTH
+            );
+            this.vy += pushSignY * 12;
+            this.vx -= signX * 10;
+            this.applyDamage(8);
+          }
+        }
       }
-      if (!br.passed && br.z > 2) {
+
+      if (!br.passed && br.z > this.playerPos.z + br.halfDepth + 2) {
         br.passed = true;
-        if (this.playerPos.y < br.deckY - 1.8) {
+        if (br.underpassEligible) {
+          this.lowPasses++;
           this.score += 150 * this.combo;
           if (this.score > this.bestScore) this.bestScore = this.score;
           this.showBanner(`LOW PASS +${150 * this.combo}`, 1.25);
           this.audio.playUnderpass();
         }
+        br.underpassEligible = false;
       }
     }
 
-    // Smooth follow camera (widens cinematically during Dual-Laser Ultimate)
+    // Dynamic G-force camera: brief ignition pull-back, subtle speed-scaled micro-buffet, climb/dive pitch anticipation, clean roll
     const ultCamOffsetX = this.ultActive ? Math.sin(ultProgress * Math.PI) * 3.2 : 0;
-    const desiredCamX = this.playerPos.x * 0.72 + this.mouseNdcX * 1.8 + ultCamOffsetX;
-    const desiredCamY = this.playerPos.y + (this.ultActive ? 3.4 : 2.65) + this.mouseNdcY * 1.1;
-    const desiredCamZ = this.ultActive ? 14.4 : this.afterburnerActive ? 10.6 : 11.4;
+    const speedNorm = THREE.MathUtils.clamp(this.forwardSpeed / 196, 0, 1);
+    const buffetAmp = (0.012 + speedNorm * 0.022 + (this.afterburnerActive ? 0.018 : 0));
+    const camBuffetX = Math.sin(this.elapsed * 19.7) * buffetAmp;
+    const camBuffetY = Math.cos(this.elapsed * 24.3) * buffetAmp * 0.8;
+
+    const desiredCamX = this.playerPos.x * 0.72 + this.mouseNdcX * 1.8 + ultCamOffsetX + camBuffetX;
+    const desiredCamY = this.playerPos.y + (this.ultActive ? 3.4 : 2.65) + this.mouseNdcY * 1.1 - this.vy * 0.016 + camBuffetY;
+    const desiredCamZ = (this.ultActive ? 14.4 : this.afterburnerActive ? 10.6 : 11.4) + this.boostKickZ;
 
     this.camTargetPos.set(desiredCamX, Math.max(3.4, desiredCamY), desiredCamZ);
     this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 7.8));
 
-    const shakeMag = this.shakeTrauma * this.shakeTrauma * 0.72 + (this.afterburnerActive ? 0.055 : 0);
+    const shakeMag = this.shakeTrauma * this.shakeTrauma * 0.72;
     if (shakeMag > 0.002) {
       this.camera.position.x += (Math.random() - 0.5) * shakeMag;
       this.camera.position.y += (Math.random() - 0.5) * shakeMag;
@@ -815,13 +1361,14 @@ export class GameEngine {
 
     this.camLookAt.set(
       this.playerPos.x * 0.65 + this.mouseNdcX * 26,
-      this.playerPos.y + 1.0 + this.mouseNdcY * 16,
+      this.playerPos.y + 1.0 + this.mouseNdcY * 16 + this.vy * 0.22,
       -120
     );
     this.camera.lookAt(this.camLookAt);
-    this.camera.rotation.z += THREE.MathUtils.clamp(-this.vx * 0.0024, -0.13, 0.13);
+    const targetCamRoll = THREE.MathUtils.clamp(-this.vx * 0.0024, -0.13, 0.13);
+    this.smoothCamRoll += (targetCamRoll - this.smoothCamRoll) * Math.min(1, dt * 7.5);
+    this.camera.rotateZ(this.smoothCamRoll);
 
-    // 2. Shoulder Homing Multi-Missile Pod (Hold Right-Click or E)
     const wantMissileScan = !this.ultActive && (this.rightMouseDown || this.keys.has('KeyE'));
     if (wantMissileScan && this.reactor >= MISSILE_REACTOR_COST) {
       if (!this.missileScanning) {
@@ -851,14 +1398,14 @@ export class GameEngine {
       }
     }
 
-    // 3. Dual-Laser Sweep Hit Detection
+    this.processPendingMissiles(dt);
+
     if (this.ultActive) {
       this.suit.root.updateMatrixWorld(true);
       this.suit.getUltBeamRays(this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
-      this.combat.applyUltimateSweep(dt, this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
+      this.combat.applyUltimateSweep(worldDt, this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
     }
 
-    // 4. Dynamic 3D Aim Reticle & Forgiving Target Lock
     this.pointerVec.set(this.mouseNdcX, this.mouseNdcY);
     this.raycaster.setFromCamera(this.pointerVec, this.camera);
     const lockInfo = this.combat.findAimLock(
@@ -870,7 +1417,6 @@ export class GameEngine {
       this.aimPoint
     );
 
-    // 5. Primary Repulsor Firing (Left-Click or Space)
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     const firing = !this.ultActive && (this.mouseDown || this.keys.has('Space'));
     if (firing && this.fireCooldown <= 0) {
@@ -879,12 +1425,13 @@ export class GameEngine {
       this.suit.getPalmWorldPosition(side, this.palmOrigin);
       this.suit.triggerFireRecoil(side);
       this.combat.firePlayerBolt(this.palmOrigin, this.aimPoint);
+      this.shotsFired++;
       this.audio.playRepulsor();
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.045);
       this.fireCooldown = 0.115;
     }
 
-    this.combat.update(worldDt, this.playerPos, true);
+    this.combat.update(worldDt, this.playerPos, true, this.camera.quaternion, this.vx, this.vy);
     this.audio.updateEngine(Math.min(1, this.forwardSpeed / 180), this.afterburnerActive, true);
 
     return lockInfo;
@@ -900,8 +1447,16 @@ export class GameEngine {
     window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.audio.dispose();
-    this.renderTarget.dispose();
-    this.renderer.dispose();
+    this.renderTarget?.dispose();
+    this.composer?.dispose();
+    if (this.scene?.environment) {
+      this.scene.environment.dispose();
+      this.scene.environment = null;
+    }
+    this.renderer?.dispose();
   }
 }

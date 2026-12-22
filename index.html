@@ -3,34 +3,49 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SOLARIS // MK-VII</title>
+    <title>SOLARIS MK-VII</title>
+    <meta
+      name="description"
+      content="SOLARIS MK-VII — high-speed 3D aerial flight shooter over a golden-hour river metropolis built with TypeScript and Three.js."
+    />
+    <meta name="theme-color" content="#14111a" />
+    <meta property="og:title" content="SOLARIS MK-VII" />
+    <meta
+      property="og:description"
+      content="High-speed 3D aerial flight combat over a sunlit skyline. Supersonic afterburner, homing micro-missiles, and carrier boss battles."
+    />
+    <meta property="og:type" content="website" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%2314111a'/%3E%3Cpolygon points='32,8 52,32 32,56 12,32' fill='none' stroke='%23e3a95a' stroke-width='4'/%3E%3Cpolygon points='32,19 42,32 32,45 22,32' fill='%237ed6e6'/%3E%3C/svg%3E"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
 
-    <!-- Damage edge vignette -->
     <div id="damage-vignette"></div>
 
-    <!-- Dynamic translucent cyan holographic HUD -->
     <div id="hud" class="hud hidden">
-      <!-- Top minimalist telemetry strip -->
       <div class="hud-top">
-        <div class="hud-metric">
+        <div class="hud-chip hud-metric">
           <span class="label">SCORE</span>
-          <span id="hud-score" class="value">000000</span>
+          <span id="hud-score" class="value tabular">000000</span>
         </div>
 
         <div class="hud-compass">
-          <div class="compass-line"></div>
-          <div class="compass-center">▲</div>
-          <div id="hud-wave" class="compass-wave">WAVE 01</div>
-          <!-- Boss Assault Carrier minimalist integrity strip -->
+          <div class="compass-bar">
+            <div class="compass-line"></div>
+            <div class="compass-center"></div>
+            <div class="compass-line"></div>
+          </div>
+          <div id="hud-wave" class="compass-wave tabular">WAVE 01</div>
           <div id="boss-hud" class="boss-hud">
             <div class="boss-header">
               <span class="boss-title">ASSAULT CARRIER</span>
@@ -46,18 +61,17 @@
         </div>
 
         <div class="hud-right-top">
-          <div class="hud-metric combo-box" id="combo-wrap">
+          <div class="hud-chip hud-metric combo-box" id="combo-wrap">
             <span class="label">COMBO</span>
-            <span id="hud-combo" class="value accent">x1</span>
+            <span id="hud-combo" class="value accent tabular">x1</span>
             <div class="combo-decay"><div id="hud-combo-bar"></div></div>
           </div>
-          <button id="mute-btn" class="icon-btn" title="Toggle Audio" aria-label="Toggle Audio">
+          <button id="mute-btn" class="icon-btn" title="Toggle Audio (M)" aria-label="Toggle Audio">
             <span id="mute-icon">SND</span>
           </button>
         </div>
       </div>
 
-      <!-- Left curved SVG visor arc: ARMOR + SPEED -->
       <div class="visor-arc visor-left">
         <svg viewBox="0 0 180 340" class="arc-svg" aria-hidden="true">
           <path d="M 118 22 A 180 180 0 0 0 118 318" class="arc-track" />
@@ -71,16 +85,15 @@
           <path d="M 134 40 A 164 164 0 0 0 134 300" class="arc-fine" />
         </svg>
         <div class="arc-readout left-readout">
-          <div class="mini-tag">ARMOR <span id="hud-armor-num">100</span>%</div>
+          <div class="mini-tag">ARMOR <span id="hud-armor-num" class="tabular">100</span>%</div>
           <div class="big-stat">
-            <span id="hud-speed">380</span>
+            <span id="hud-speed" class="tabular">380</span>
             <span class="unit">KM/H</span>
           </div>
           <div id="hud-mach" class="mach-badge">SUPERSONIC</div>
         </div>
       </div>
 
-      <!-- Right curved SVG visor arc: REACTOR + ALTITUDE -->
       <div class="visor-arc visor-right">
         <svg viewBox="0 0 180 340" class="arc-svg" aria-hidden="true">
           <path d="M 62 22 A 180 180 0 0 1 62 318" class="arc-track" />
@@ -94,16 +107,15 @@
           <path d="M 46 40 A 164 164 0 0 1 46 300" class="arc-fine" />
         </svg>
         <div class="arc-readout right-readout">
-          <div class="mini-tag"><span id="hud-reactor-num">100</span>% REACTOR</div>
+          <div class="mini-tag"><span id="hud-reactor-num" class="tabular">100</span>% REACTOR</div>
           <div class="big-stat">
-            <span id="hud-alt">28</span>
+            <span id="hud-alt" class="tabular">28</span>
             <span class="unit">M</span>
           </div>
           <div id="hud-overheat" class="mach-badge warn">RECHARGING</div>
         </div>
       </div>
 
-      <!-- Bottom-center compact Ultimate Dual-Laser arc -->
       <div id="ult-widget" class="ult-widget">
         <svg viewBox="0 0 240 64" class="ult-svg" aria-hidden="true">
           <path d="M 22 46 A 145 145 0 0 1 218 46" class="ult-track" />
@@ -116,20 +128,26 @@
           />
         </svg>
         <div class="ult-label-row">
-          <span id="hud-ult-label">DUAL LASER</span>
-          <span id="hud-ult-pct">0%</span>
+          <span id="hud-ult-label">TWIN SWEEP</span>
+          <span id="hud-ult-pct" class="tabular">0%</span>
+          <span class="roll-sep" aria-hidden="true">·</span>
+          <span id="roll-pip" class="roll-pip ready" title="Barrel Roll (2x A/D or C)">ROLL</span>
         </div>
       </div>
 
-      <!-- Center-top micro banner -->
+      <!-- Directional incoming threat chevrons -->
+      <div id="threat-left" class="threat-cue threat-left" aria-hidden="true"></div>
+      <div id="threat-right" class="threat-cue threat-right" aria-hidden="true"></div>
+      <div id="threat-top" class="threat-cue threat-top" aria-hidden="true"></div>
+      <div id="threat-bottom" class="threat-cue threat-bottom" aria-hidden="true"></div>
+
       <div id="hud-banner" class="hud-banner">WAVE 01</div>
 
-      <!-- Dynamic 3D Aim Reticle -->
       <div id="reticle" class="reticle">
         <svg viewBox="0 0 80 80" width="74" height="74" aria-hidden="true">
           <circle cx="40" cy="40" r="22" class="ret-ring" />
           <circle cx="40" cy="40" r="33" class="ret-scan-ring" />
-          <circle cx="40" cy="40" r="2.6" class="ret-dot" />
+          <circle cx="40" cy="40" r="2.4" class="ret-dot" />
           <line x1="40" y1="8" x2="40" y2="18" class="ret-tick" />
           <line x1="40" y1="62" x2="40" y2="72" class="ret-tick" />
           <line x1="8" y1="40" x2="18" y2="40" class="ret-tick" />
@@ -138,7 +156,6 @@
         <div id="hit-marker" class="hit-marker"></div>
       </div>
 
-      <!-- Target Lock Brackets (Primary Repulsor Assist) -->
       <div id="lock-bracket" class="lock-bracket">
         <span class="corner tl"></span>
         <span class="corner tr"></span>
@@ -146,61 +163,166 @@
         <span class="corner br"></span>
       </div>
 
-      <!-- Up to 4 Animated Red Diamond Homing Missile Lock Brackets -->
-      <div id="missile-lock-0" class="missile-diamond"><span>01</span></div>
-      <div id="missile-lock-1" class="missile-diamond"><span>02</span></div>
-      <div id="missile-lock-2" class="missile-diamond"><span>03</span></div>
-      <div id="missile-lock-3" class="missile-diamond"><span>04</span></div>
+      <div id="missile-lock-0" class="missile-diamond"><span class="tabular">01</span></div>
+      <div id="missile-lock-1" class="missile-diamond"><span class="tabular">02</span></div>
+      <div id="missile-lock-2" class="missile-diamond"><span class="tabular">03</span></div>
+      <div id="missile-lock-3" class="missile-diamond"><span class="tabular">04</span></div>
     </div>
 
-    <!-- Start Screen Overlay (unobstructed view of tunnel, suit & golden sunset) -->
     <div id="start-overlay" class="start-overlay">
       <div class="start-top">
-        <div class="eyebrow">AERIAL INTERCEPTOR PLATFORM</div>
-        <h1 class="game-title">SOLARIS <span>// MK-VII</span></h1>
+        <div class="eyebrow">VANGUARD FLIGHT FRAME</div>
+        <h1 class="game-title">SOLARIS <span>MK-VII</span></h1>
       </div>
 
       <div class="start-bottom">
-        <button id="play-btn" class="play-btn">PLAY</button>
-        <div class="keybind-strip">
-          <span><kbd>WASD</kbd> FLY</span>
-          <span><kbd>SHIFT</kbd> AFTERBURNER</span>
-          <span><kbd>CLICK</kbd> / <kbd>SPACE</kbd> REPULSORS</span>
-          <span><kbd>R-CLICK</kbd> / <kbd>E</kbd> MISSILES</span>
-          <span><kbd>Q</kbd> DUAL LASER</span>
+        <button id="play-btn" class="play-btn">LAUNCH</button>
+        <div class="controls-legend" aria-label="Controls">
+          <div class="control-group">
+            <span class="group-title">FLIGHT</span>
+            <div class="group-items">
+              <span class="ctrl-item"><kbd>W A S D</kbd> Flight</span>
+              <span class="ctrl-item"><kbd>SHIFT</kbd> Boost</span>
+              <span class="ctrl-item"><kbd>2×A/D · C</kbd> Roll</span>
+            </div>
+          </div>
+          <div class="legend-divider" aria-hidden="true"></div>
+          <div class="control-group">
+            <span class="group-title">COMBAT</span>
+            <div class="group-items">
+              <span class="ctrl-item"><kbd>LMB / SPACE</kbd> Blasters</span>
+              <span class="ctrl-item"><kbd>RMB / E</kbd> Salvo Lock</span>
+              <span class="ctrl-item"><kbd>Q</kbd> Twin Sweep</span>
+            </div>
+          </div>
+          <div class="legend-divider" aria-hidden="true"></div>
+          <div class="control-group">
+            <span class="group-title">SYSTEMS</span>
+            <div class="group-items">
+              <span class="ctrl-item"><kbd>ESC</kbd> Pause</span>
+              <span class="ctrl-item"><kbd>M</kbd> Mute</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- Game Over Overlay -->
-    <div id="gameover-overlay" class="gameover-overlay hidden">
+    <div id="pause-overlay" class="modal-overlay hidden">
+      <div class="debrief-panel pause-panel">
+        <div class="panel-header">
+          <div class="eyebrow">FLIGHT SUSPENDED</div>
+          <h2 class="modal-title">PAUSED</h2>
+        </div>
+
+        <div class="settings-list">
+          <label class="setting-row" for="opt-master-vol">
+            <span class="setting-label">MASTER VOLUME</span>
+            <div class="setting-control">
+              <input id="opt-master-vol" type="range" min="0" max="100" step="1" value="45" />
+              <span id="opt-master-val" class="setting-val tabular">45%</span>
+            </div>
+          </label>
+
+          <label class="setting-row" for="opt-sfx-vol">
+            <span class="setting-label">SFX VOLUME</span>
+            <div class="setting-control">
+              <input id="opt-sfx-vol" type="range" min="0" max="100" step="1" value="85" />
+              <span id="opt-sfx-val" class="setting-val tabular">85%</span>
+            </div>
+          </label>
+
+          <label class="setting-row" for="opt-mouse-sens">
+            <span class="setting-label">MOUSE SENSITIVITY</span>
+            <div class="setting-control">
+              <input id="opt-mouse-sens" type="range" min="0.4" max="2.0" step="0.05" value="1.0" />
+              <span id="opt-sens-val" class="setting-val tabular">1.00x</span>
+            </div>
+          </label>
+
+          <label class="setting-row toggle-row" for="opt-invert-y">
+            <span class="setting-label">INVERT-Y PITCH</span>
+            <input id="opt-invert-y" type="checkbox" class="setting-check" />
+          </label>
+
+          <label class="setting-row" for="opt-graphics">
+            <span class="setting-label">GRAPHICS QUALITY</span>
+            <select id="opt-graphics" class="setting-select">
+              <option value="high">HIGH</option>
+              <option value="medium">MEDIUM</option>
+              <option value="low">LOW</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button id="resume-btn" class="play-btn">RESUME</button>
+          <button id="pause-restart-btn" class="secondary-btn">RESTART</button>
+        </div>
+        <div class="restart-hint">PRESS <kbd>ESC</kbd> OR <kbd>P</kbd> TO RESUME</div>
+      </div>
+    </div>
+
+    <div id="gameover-overlay" class="modal-overlay gameover-overlay hidden">
       <div class="debrief-panel">
-        <div class="eyebrow alert">SUIT INTEGRITY CRITICAL</div>
-        <h2 class="gameover-title">SYSTEM OFFLINE</h2>
+        <div class="debrief-header-row">
+          <div class="panel-header">
+            <div class="eyebrow alert">HULL BREACH</div>
+            <h2 class="modal-title gameover-title">FLIGHT TERMINATED</h2>
+          </div>
+          <div class="grade-badge" title="Pilot Grade">
+            <span class="d-label">GRADE</span>
+            <span id="go-grade" class="grade-letter">B</span>
+          </div>
+        </div>
         <div class="debrief-grid">
           <div class="debrief-cell">
             <span class="d-label">SCORE</span>
-            <span id="go-score" class="d-val">0</span>
+            <span id="go-score" class="d-val tabular">0</span>
           </div>
           <div class="debrief-cell">
             <span class="d-label">BEST</span>
-            <span id="go-best" class="d-val">0</span>
+            <span id="go-best" class="d-val tabular">0</span>
           </div>
           <div class="debrief-cell">
             <span class="d-label">WAVE</span>
-            <span id="go-wave" class="d-val">1</span>
+            <span id="go-wave" class="d-val tabular">1</span>
           </div>
           <div class="debrief-cell">
             <span class="d-label">KILLS</span>
-            <span id="go-kills" class="d-val">0</span>
+            <span id="go-kills" class="d-val tabular">0</span>
+          </div>
+          <div class="debrief-cell">
+            <span class="d-label">ACCURACY</span>
+            <span id="go-acc" class="d-val tabular">0%</span>
+          </div>
+          <div class="debrief-cell">
+            <span class="d-label">LOW PASSES</span>
+            <span id="go-lowpass" class="d-val tabular">0</span>
           </div>
           <div class="debrief-cell span-2">
             <span class="d-label">MAX COMBO</span>
-            <span id="go-combo" class="d-val">x1</span>
+            <span id="go-combo" class="d-val tabular">x1</span>
           </div>
+        </div>
+        <div class="leaderboard-wrap">
+          <div class="lb-title">TOP 5 SORTIES</div>
+          <div id="go-leaderboard" class="lb-list"></div>
         </div>
         <button id="restart-btn" class="play-btn">RESTART</button>
         <div class="restart-hint">PRESS <kbd>R</kbd> OR <kbd>ENTER</kbd></div>
+      </div>
+    </div>
+
+    <div id="webgl-error-overlay" class="modal-overlay hidden" role="alertdialog" aria-labelledby="webgl-error-title">
+      <div class="debrief-panel error-panel">
+        <div class="panel-header">
+          <div class="eyebrow alert">HARDWARE DIAGNOSTIC</div>
+          <h2 id="webgl-error-title" class="modal-title">RENDERER UNAVAILABLE</h2>
+        </div>
+        <p id="webgl-error-msg" class="error-msg">
+          WebGL rendering context could not be initialized. Verify hardware acceleration is enabled and reload.
+        </p>
+        <div class="error-note">REQUIRED: WEBGL 2.0 OR COMPATIBLE GRAPHICS DRIVER</div>
       </div>
     </div>
 
