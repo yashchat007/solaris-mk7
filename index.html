@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SOLARIS // MK-VII</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Damage edge vignette -->
+    <div id="damage-vignette"></div>
+
+    <!-- Dynamic translucent cyan holographic HUD -->
+    <div id="hud" class="hud hidden">
+      <!-- Top minimalist telemetry strip -->
+      <div class="hud-top">
+        <div class="hud-metric">
+          <span class="label">SCORE</span>
+          <span id="hud-score" class="value">000000</span>
+        </div>
+
+        <div class="hud-compass">
+          <div class="compass-line"></div>
+          <div class="compass-center">▲</div>
+          <div id="hud-wave" class="compass-wave">WAVE 01</div>
+          <!-- Boss Assault Carrier minimalist integrity strip -->
+          <div id="boss-hud" class="boss-hud">
+            <div class="boss-header">
+              <span class="boss-title">ASSAULT CARRIER</span>
+              <span class="boss-pips">
+                <i id="boss-pip-0" class="pip alive"></i>
+                <i id="boss-pip-1" class="pip alive"></i>
+                <i id="boss-pip-2" class="pip alive"></i>
+                <i id="boss-pip-3" class="pip alive"></i>
+              </span>
+            </div>
+            <div class="boss-bar-track"><div id="boss-bar-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="hud-right-top">
+          <div class="hud-metric combo-box" id="combo-wrap">
+            <span class="label">COMBO</span>
+            <span id="hud-combo" class="value accent">x1</span>
+            <div class="combo-decay"><div id="hud-combo-bar"></div></div>
+          </div>
+          <button id="mute-btn" class="icon-btn" title="Toggle Audio" aria-label="Toggle Audio">
+            <span id="mute-icon">SND</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Left curved SVG visor arc: ARMOR + SPEED -->
+      <div class="visor-arc visor-left">
+        <svg viewBox="0 0 180 340" class="arc-svg" aria-hidden="true">
+          <path d="M 118 22 A 180 180 0 0 0 118 318" class="arc-track" />
+          <path
+            id="armor-arc"
+            d="M 118 22 A 180 180 0 0 0 118 318"
+            class="arc-fill"
+            stroke-dasharray="315"
+            stroke-dashoffset="0"
+          />
+          <path d="M 134 40 A 164 164 0 0 0 134 300" class="arc-fine" />
+        </svg>
+        <div class="arc-readout left-readout">
+          <div class="mini-tag">ARMOR <span id="hud-armor-num">100</span>%</div>
+          <div class="big-stat">
+            <span id="hud-speed">380</span>
+            <span class="unit">KM/H</span>
+          </div>
+          <div id="hud-mach" class="mach-badge">SUPERSONIC</div>
+        </div>
+      </div>
+
+      <!-- Right curved SVG visor arc: REACTOR + ALTITUDE -->
+      <div class="visor-arc visor-right">
+        <svg viewBox="0 0 180 340" class="arc-svg" aria-hidden="true">
+          <path d="M 62 22 A 180 180 0 0 1 62 318" class="arc-track" />
+          <path
+            id="reactor-arc"
+            d="M 62 22 A 180 180 0 0 1 62 318"
+            class="arc-fill reactor-fill"
+            stroke-dasharray="315"
+            stroke-dashoffset="0"
+          />
+          <path d="M 46 40 A 164 164 0 0 1 46 300" class="arc-fine" />
+        </svg>
+        <div class="arc-readout right-readout">
+          <div class="mini-tag"><span id="hud-reactor-num">100</span>% REACTOR</div>
+          <div class="big-stat">
+            <span id="hud-alt">28</span>
+            <span class="unit">M</span>
+          </div>
+          <div id="hud-overheat" class="mach-badge warn">RECHARGING</div>
+        </div>
+      </div>
+
+      <!-- Bottom-center compact Ultimate Dual-Laser arc -->
+      <div id="ult-widget" class="ult-widget">
+        <svg viewBox="0 0 240 64" class="ult-svg" aria-hidden="true">
+          <path d="M 22 46 A 145 145 0 0 1 218 46" class="ult-track" />
+          <path
+            id="ult-arc"
+            d="M 22 46 A 145 145 0 0 1 218 46"
+            class="ult-fill"
+            stroke-dasharray="212"
+            stroke-dashoffset="212"
+          />
+        </svg>
+        <div class="ult-label-row">
+          <span id="hud-ult-label">DUAL LASER</span>
+          <span id="hud-ult-pct">0%</span>
+        </div>
+      </div>
+
+      <!-- Center-top micro banner -->
+      <div id="hud-banner" class="hud-banner">WAVE 01</div>
+
+      <!-- Dynamic 3D Aim Reticle -->
+      <div id="reticle" class="reticle">
+        <svg viewBox="0 0 80 80" width="74" height="74" aria-hidden="true">
+          <circle cx="40" cy="40" r="22" class="ret-ring" />
+          <circle cx="40" cy="40" r="33" class="ret-scan-ring" />
+          <circle cx="40" cy="40" r="2.6" class="ret-dot" />
+          <line x1="40" y1="8" x2="40" y2="18" class="ret-tick" />
+          <line x1="40" y1="62" x2="40" y2="72" class="ret-tick" />
+          <line x1="8" y1="40" x2="18" y2="40" class="ret-tick" />
+          <line x1="62" y1="40" x2="72" y2="40" class="ret-tick" />
+        </svg>
+        <div id="hit-marker" class="hit-marker"></div>
+      </div>
+
+      <!-- Target Lock Brackets (Primary Repulsor Assist) -->
+      <div id="lock-bracket" class="lock-bracket">
+        <span class="corner tl"></span>
+        <span class="corner tr"></span>
+        <span class="corner bl"></span>
+        <span class="corner br"></span>
+      </div>
+
+      <!-- Up to 4 Animated Red Diamond Homing Missile Lock Brackets -->
+      <div id="missile-lock-0" class="missile-diamond"><span>01</span></div>
+      <div id="missile-lock-1" class="missile-diamond"><span>02</span></div>
+      <div id="missile-lock-2" class="missile-diamond"><span>03</span></div>
+      <div id="missile-lock-3" class="missile-diamond"><span>04</span></div>
+    </div>
+
+    <!-- Start Screen Overlay (unobstructed view of tunnel, suit & golden sunset) -->
+    <div id="start-overlay" class="start-overlay">
+      <div class="start-top">
+        <div class="eyebrow">AERIAL INTERCEPTOR PLATFORM</div>
+        <h1 class="game-title">SOLARIS <span>// MK-VII</span></h1>
+      </div>
+
+      <div class="start-bottom">
+        <button id="play-btn" class="play-btn">PLAY</button>
+        <div class="keybind-strip">
+          <span><kbd>WASD</kbd> FLY</span>
+          <span><kbd>SHIFT</kbd> AFTERBURNER</span>
+          <span><kbd>CLICK</kbd> / <kbd>SPACE</kbd> REPULSORS</span>
+          <span><kbd>R-CLICK</kbd> / <kbd>E</kbd> MISSILES</span>
+          <span><kbd>Q</kbd> DUAL LASER</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-overlay" class="gameover-overlay hidden">
+      <div class="debrief-panel">
+        <div class="eyebrow alert">SUIT INTEGRITY CRITICAL</div>
+        <h2 class="gameover-title">SYSTEM OFFLINE</h2>
+        <div class="debrief-grid">
+          <div class="debrief-cell">
+            <span class="d-label">SCORE</span>
+            <span id="go-score" class="d-val">0</span>
+          </div>
+          <div class="debrief-cell">
+            <span class="d-label">BEST</span>
+            <span id="go-best" class="d-val">0</span>
+          </div>
+          <div class="debrief-cell">
+            <span class="d-label">WAVE</span>
+            <span id="go-wave" class="d-val">1</span>
+          </div>
+          <div class="debrief-cell">
+            <span class="d-label">KILLS</span>
+            <span id="go-kills" class="d-val">0</span>
+          </div>
+          <div class="debrief-cell span-2">
+            <span class="d-label">MAX COMBO</span>
+            <span id="go-combo" class="d-val">x1</span>
+          </div>
+        </div>
+        <button id="restart-btn" class="play-btn">RESTART</button>
+        <div class="restart-hint">PRESS <kbd>R</kbd> OR <kbd>ENTER</kbd></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
