@@ -205,7 +205,7 @@ export class HudController {
         this.goWaveEl.textContent = String(s.wave);
         this.goKillsEl.textContent = String(s.kills);
         this.goComboEl.textContent = `x${s.maxCombo}`;
-        this.goAccEl.textContent = `${s.accuracyPct}%`;
+        this.goAccEl.textContent = s.accuracyPct < 0 ? '—' : `${s.accuracyPct}%`;
         this.goLowPassEl.textContent = String(s.lowPasses);
         this.goGradeEl.textContent = s.pilotGrade;
         this.renderLeaderboard(s.leaderboard);

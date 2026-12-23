@@ -135,7 +135,7 @@ export interface CombatCallbacks {
   onBossAlertAudio: () => void;
   onBossBeamAudio: () => void;
   onShake: (amount: number) => void;
-  onHitMarker: () => void;
+  onHitMarker: (countedShot?: boolean) => void;
   onExplosionAudio: (distanceScale: number) => void;
   onEnemyLaserAudio: () => void;
   onBossKill?: () => void;
@@ -1818,7 +1818,7 @@ export class CombatSystem {
             e.hitRadius + 1.05
           )
         ) {
-          this.damageEnemy(e, b.pos, 1, true);
+          this.damageEnemy(e, b.pos, 1, true, b.lastHitEnemyIndex === -1);
           if (b.pierceRemaining > 0) {
             b.pierceRemaining--;
             b.lastHitEnemyIndex = j;
@@ -1848,7 +1848,7 @@ export class CombatSystem {
             )
           ) {
             hit = true;
-            this.callbacks.onHitMarker();
+            this.callbacks.onHitMarker(b.lastHitEnemyIndex === -1);
             this.spawnImpactSparks(b.pos.x, b.pos.y, b.pos.z, 7, 1.8, 3.2, 4.4);
             this.boss.damageTurbine(turb, 1);
             this.callbacks.onScore(35, false);
@@ -2043,7 +2043,7 @@ export class CombatSystem {
         ) {
           detonated = true;
           this.spawnMissileDetonation(m.pos.x, m.pos.y, m.pos.z, m.tier);
-          this.damageEnemy(e, m.pos, directDmg, true);
+          this.damageEnemy(e, m.pos, directDmg, true, true);
           this.applyMissileSplash(m.pos, m.tier, j);
           break;
         }
@@ -2068,7 +2068,7 @@ export class CombatSystem {
             )
           ) {
             detonated = true;
-            this.callbacks.onHitMarker();
+            this.callbacks.onHitMarker(true);
             this.spawnMissileDetonation(m.pos.x, m.pos.y, m.pos.z, m.tier);
             this.spawnExplosion(m.pos.x, m.pos.y, m.pos.z, m.tier === 3 ? 1.45 : 1.15);
             this.callbacks.onExplosionAudio(0.85);
@@ -2505,10 +2505,16 @@ export class CombatSystem {
     slot.vel.copy(this.dummyDir).multiplyScalar(speed);
   }
 
-  private damageEnemy(enemy: Enemy, hitPos: THREE.Vector3, damage: number, grantUlt: boolean): void {
+  private damageEnemy(
+    enemy: Enemy,
+    hitPos: THREE.Vector3,
+    damage: number,
+    grantUlt: boolean,
+    countedShot = false
+  ): void {
     enemy.hp -= damage;
     enemy.hitFlash = 0.085;
-    this.callbacks.onHitMarker();
+    this.callbacks.onHitMarker(countedShot);
 
     if (enemy.hp <= 0) {
       enemy.active = false;

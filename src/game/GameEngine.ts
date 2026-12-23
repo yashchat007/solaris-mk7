@@ -336,8 +336,8 @@ export class GameEngine {
       onShake: (amount) => {
         this.shakeTrauma = Math.min(1, this.shakeTrauma + amount);
       },
-      onHitMarker: () => {
-        this.shotsHit++;
+      onHitMarker: (countedShot = false) => {
+        if (countedShot) this.shotsHit++;
         this.hitMarker = 1.0;
         this.audio.playHit();
       },
@@ -907,6 +907,7 @@ export class GameEngine {
       -34
     );
     this.combat.fireHomingMissile(this.podOrigin, this.missileLaunchVel, next.target, this.suitTier);
+    this.shotsFired++;
     this.audio.playMissileLaunch(1);
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.085);
     this.pendingMissileTimer = this.suitTier === 3 ? 0.055 : 0.07;
@@ -942,11 +943,17 @@ export class GameEngine {
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
   }
 
+  private getAccuracyPct(): number {
+    if (this.shotsFired <= 0) return -1;
+    return Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100));
+  }
+
   private computePilotGrade(accuracyPct: number): PilotGrade {
-    const metric = this.score + this.wave * 1500 + this.lowPasses * 450 + accuracyPct * 28;
-    if (metric >= 24000) return 'S';
-    if (metric >= 12000) return 'A';
-    if (metric >= 5500) return 'B';
+    const accBonus = accuracyPct >= 0 ? accuracyPct * 40 : 0;
+    const metric = this.score + this.wave * 2500 + this.lowPasses * 600 + accBonus;
+    if (metric >= 85000) return 'S';
+    if (metric >= 40000) return 'A';
+    if (metric >= 15000) return 'B';
     return 'C';
   }
 
@@ -961,7 +968,7 @@ export class GameEngine {
     this.missileLocks.length = 0;
     this.pendingMissiles.length = 0;
 
-    const accuracyPct = this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0;
+    const accuracyPct = this.getAccuracyPct();
     this.pilotGrade = this.computePilotGrade(accuracyPct);
     this.leaderboard = [
       ...this.leaderboard,
@@ -1110,8 +1117,7 @@ export class GameEngine {
     this.hudState.threatTop = this.threatsScratch.top;
     this.hudState.threatBottom = this.threatsScratch.bottom;
     this.hudState.lowHullWarning = this.phase === 'playing' && this.armor > 0 && this.armor < 30;
-    this.hudState.accuracyPct =
-      this.shotsFired > 0 ? Math.min(100, Math.round((this.shotsHit / this.shotsFired) * 100)) : 0;
+    this.hudState.accuracyPct = this.getAccuracyPct();
     this.hudState.lowPasses = this.lowPasses;
     this.hudState.pilotGrade = this.pilotGrade;
     this.hudState.leaderboard = this.leaderboard;
