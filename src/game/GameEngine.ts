@@ -24,6 +24,8 @@ import {
   SuitTier,
   ThreatDirections,
   TUNNEL_CENTER_Y,
+  DemoFrameHooks,
+  DemoInput,
 } from './types';
 
 const LAUNCH_DURATION = 2.0;
@@ -218,11 +220,22 @@ export class GameEngine {
   private lastTimestamp = 0;
   private fatalFailed = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  // Scripted demo mode (only active with ?demo=1)
+  private readonly demoSize: { width: number; height: number } | null;
+  private demoHooks: DemoFrameHooks | null = null;
+  private demoAim: THREE.Vector3 | null = null;
+  private demoMoveX = 0;
+  private demoMoveY = 0;
+
+  constructor(canvas: HTMLCanvasElement, options: { demo?: { width: number; height: number } } = {}) {
     this.canvas = canvas;
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    this.demoSize = options.demo ?? null;
+    this.width = this.demoSize ? this.demoSize.width : window.innerWidth;
+    this.height = this.demoSize ? this.demoSize.height : window.innerHeight;
     this.settings = loadSettings();
+    if (this.demoSize) {
+      this.settings = { ...this.settings, graphicsQuality: 'high' };
+    }
     this.leaderboard = loadLeaderboard();
 
     try {
@@ -257,7 +270,7 @@ export class GameEngine {
 
     const dpr = this.getTargetDpr();
     renderer.setPixelRatio(dpr);
-    renderer.setSize(this.width, this.height);
+    renderer.setSize(this.width, this.height, !this.demoSize);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = BASE_EXPOSURE;
     renderer.shadowMap.enabled = this.settings.graphicsQuality !== 'low';
@@ -471,6 +484,7 @@ export class GameEngine {
   }
 
   private getTargetDpr(): number {
+    if (this.demoSize) return 1;
     const nativeDpr = window.devicePixelRatio || 1;
     if (this.settings.graphicsQuality === 'low') return 1;
     if (this.settings.graphicsQuality === 'medium') return Math.min(nativeDpr, 1.5);
@@ -483,7 +497,7 @@ export class GameEngine {
     const isLow = this.settings.graphicsQuality === 'low';
 
     this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(this.width, this.height);
+    this.renderer.setSize(this.width, this.height, !this.demoSize);
     this.renderer.shadowMap.enabled = !isLow;
     if (this.env) {
       this.env.sunLight.castShadow = !isLow;
@@ -569,7 +583,7 @@ export class GameEngine {
   };
 
   private handleResize = (): void => {
-    if (!this.renderer) return;
+    if (!this.renderer || this.demoSize) return;
     this.width = window.innerWidth;
     this.height = window.innerHeight;
     const dpr = this.getTargetDpr();
@@ -593,6 +607,7 @@ export class GameEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.demoSize) return;
     const code = e.code;
     if (
       code === 'Space' ||
@@ -654,16 +669,19 @@ export class GameEngine {
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
+    if (this.demoSize) return;
     this.keys.delete(e.code);
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
+    if (this.demoSize) return;
     this.rawMouseX = THREE.MathUtils.clamp((e.clientX / Math.max(1, this.width)) * 2 - 1, -1, 1);
     this.rawMouseY = THREE.MathUtils.clamp(-((e.clientY / Math.max(1, this.height)) * 2 - 1), -1, 1);
     this.updateAimFromRawMouse();
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
+    if (this.demoSize) return;
     if (this.phase === 'paused') return;
     if ((e.target as HTMLElement | null)?.closest('button, input, select, label')) {
       return;
@@ -677,6 +695,7 @@ export class GameEngine {
   };
 
   private handleMouseUp = (e: MouseEvent): void => {
+    if (this.demoSize) return;
     if (e.button === 0) {
       this.mouseDown = false;
     } else if (e.button === 2) {
@@ -685,6 +704,7 @@ export class GameEngine {
   };
 
   private handleBlur = (): void => {
+    if (this.demoSize) return;
     this.keys.clear();
     this.mouseDown = false;
     this.rightMouseDown = false;
@@ -694,6 +714,7 @@ export class GameEngine {
   };
 
   private handleVisibilityChange = (): void => {
+    if (this.demoSize) return;
     if (document.hidden && this.phase === 'playing') {
       this.keys.clear();
       this.mouseDown = false;
@@ -919,6 +940,7 @@ export class GameEngine {
   }
 
   private applyDamage(amount: number): void {
+    if (this.demoSize) return;
     if (this.phase !== 'playing' || this.ultActive || this.damageInvulnTimer > 0) return;
     this.damageInvulnTimer = DAMAGE_IFRAMES;
     this.armor = Math.max(0, this.armor - amount);
@@ -1006,7 +1028,10 @@ export class GameEngine {
 
     const rawDt = (timestamp - this.lastTimestamp) * 0.001;
     this.lastTimestamp = timestamp;
-    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    let dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    if (this.demoHooks) {
+      dt = this.demoHooks.beginFrame(dt);
+    }
 
     let lockedTarget = false;
     let reticleHover = false;
@@ -1055,6 +1080,13 @@ export class GameEngine {
       this.camLookAt.set(0, 14, -90);
       this.camera.lookAt(this.camLookAt);
       this.audio.updateEngine(0.1, false, false);
+    }
+
+    if (this.demoHooks) {
+      this.demoHooks.afterUpdate();
+      this.renderFrame();
+      this.demoHooks.afterRender();
+      return;
     }
 
     this.renderFrame();
@@ -1269,6 +1301,13 @@ export class GameEngine {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveY += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveY -= 1;
     if (this.settings.invertY) moveY = -moveY;
+    if (this.demoSize) {
+      moveX = this.demoMoveX;
+      moveY = this.demoMoveY;
+      this.armor = 100;
+      this.reactor = Math.max(this.reactor, 60);
+      this.overheated = false;
+    }
 
     const shiftHeld = !this.ultActive && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'));
     const rechargeRate = this.suitTier === 3 ? 32 : 22;
@@ -1387,7 +1426,7 @@ export class GameEngine {
         br.z > this.playerPos.z - br.halfDepth - 1.5 &&
         br.z < this.playerPos.z + br.halfDepth + 1.5;
 
-      if (inBridgeSpan) {
+      if (inBridgeSpan && !this.demoSize) {
         if (this.playerPos.y < br.deckY - 1.6) {
           br.underpassEligible = true;
         }
@@ -1522,6 +1561,11 @@ export class GameEngine {
     this.pointerVec.set(this.mouseNdcX, this.mouseNdcY);
     this.raycaster.setFromCamera(this.pointerVec, this.camera);
     this.combat.getCrosshairAimPoint(this.raycaster.ray.origin, this.raycaster.ray.direction, this.aimPoint);
+    if (this.demoAim) {
+      this.aimPoint.copy(this.demoAim);
+      this.raycaster.ray.origin.copy(this.camera.position);
+      this.raycaster.ray.direction.subVectors(this.aimPoint, this.camera.position).normalize();
+    }
     const reticleHover = this.combat.isCrosshairOverTarget(this.raycaster.ray.origin, this.raycaster.ray.direction);
 
     if (this.ultActive) {
@@ -1561,6 +1605,104 @@ export class GameEngine {
     this.audio.updateEngine(Math.min(1, this.forwardSpeed / 150), this.afterburnerActive, true);
 
     return { locked: false, reticleHover, screenX: 0, screenY: 0 };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scripted demo API (used only by DemoMode when ?demo=1 is present)
+  // ---------------------------------------------------------------------------
+
+  public isDemoReady(): boolean {
+    return !!this.demoSize && !this.fatalFailed && !!this.renderer;
+  }
+
+  public setDemoHooks(hooks: DemoFrameHooks | null): void {
+    this.demoHooks = this.demoSize ? hooks : null;
+  }
+
+  public getCanvas(): HTMLCanvasElement {
+    return this.canvas;
+  }
+
+  public getAudio(): AudioEngine {
+    return this.audio;
+  }
+
+  public getDemoView(): {
+    camera: THREE.PerspectiveCamera;
+    playerPos: THREE.Vector3;
+    phase: GamePhase;
+    shakeTrauma: number;
+    currentFov: number;
+  } {
+    return {
+      camera: this.camera,
+      playerPos: this.playerPos,
+      phase: this.phase,
+      shakeTrauma: this.shakeTrauma,
+      currentFov: this.currentFov,
+    };
+  }
+
+  /** Soft-resets the run back into the launch bay and fires the ignition sequence. */
+  public demoRestart(): void {
+    if (!this.demoSize || this.fatalFailed) return;
+    this.phase = 'start';
+    this.keys.clear();
+    this.demoMoveX = 0;
+    this.demoMoveY = 0;
+    this.demoAim = null;
+    this.combat.reset(false);
+    this.resetStats();
+    this.currentFov = 58;
+    this.startLaunchSequence();
+  }
+
+  public demoSetInput(input: DemoInput): void {
+    this.demoMoveX = THREE.MathUtils.clamp(input.moveX, -1, 1);
+    this.demoMoveY = THREE.MathUtils.clamp(input.moveY, -1, 1);
+    const setKey = (code: string, on: boolean): void => {
+      if (on) this.keys.add(code);
+      else this.keys.delete(code);
+    };
+    setKey('ShiftLeft', input.boost);
+    setKey('Space', input.fire);
+    setKey('KeyE', input.salvo);
+    this.demoAim = input.aim;
+  }
+
+  public demoBarrelRoll(dir: number): void {
+    if (this.phase === 'playing') this.tryBarrelRoll(dir);
+  }
+
+  public demoEvolve(tier: SuitTier): void {
+    if (this.phase !== 'playing' || tier === this.suitTier) return;
+    this.suitTier = tier;
+    this.suit.setTier(tier);
+    this.suit.triggerEvolutionFlash();
+    this.audio.playSuitEvolution();
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.36);
+  }
+
+  public demoFireUltimate(): void {
+    if (this.phase !== 'playing') return;
+    this.ultCharge = 100;
+    this.tryActivateUltimate();
+  }
+
+  public demoSpawnEnemy(kind: 'drone' | 'turret', x: number, y: number, z: number, zTarget: number, calm = false): void {
+    this.combat.spawnDemoEnemy(kind, x, y, z, zTarget, calm);
+  }
+
+  public demoSpawnBoss(entryProgress: number): void {
+    this.combat.spawnDemoBoss(entryProgress);
+  }
+
+  public demoGetNearestEnemy(out: THREE.Vector3): boolean {
+    return this.combat.getNearestEnemyAhead(this.playerPos, out);
+  }
+
+  public demoGetBossPosition(out: THREE.Vector3): boolean {
+    return this.combat.getBossWorldPosition(out);
   }
 
   public dispose(): void {

@@ -2409,7 +2409,61 @@ export class CombatSystem {
     }
   }
 
-  private spawnEnemy(kind: EnemyKind): boolean {
+  /** Spawns an enemy at a fixed position for the scripted demo timeline. */
+  public spawnDemoEnemy(
+    kind: 'drone' | 'turret',
+    x: number,
+    y: number,
+    z: number,
+    zTarget: number,
+    calm = false
+  ): boolean {
+    const slot = this.spawnEnemy(kind);
+    if (!slot) return false;
+    slot.zTarget = zTarget;
+    slot.targetOffset.set(x, y, zTarget);
+    slot.pos.set(x, y, z);
+    if (calm) {
+      slot.strafeAmp = 2.5;
+      slot.bobAmp = 1.2;
+      slot.jinkTimer = 99;
+    }
+    slot.group.position.copy(slot.pos);
+    return true;
+  }
+
+  public spawnDemoBoss(entryProgress: number): void {
+    if (this.boss.active) return;
+    this.boss.spawn();
+    this.boss.fastForwardEntry(entryProgress);
+    this.callbacks.onBossAlertAudio();
+    this.callbacks.onShake(0.3);
+  }
+
+  public getBossWorldPosition(out: THREE.Vector3): boolean {
+    if (!this.boss.active || this.boss.dying) return false;
+    out.copy(this.boss.group.position);
+    return true;
+  }
+
+  /** Nearest active enemy ahead of the given point (demo auto-aim only). */
+  public getNearestEnemyAhead(from: THREE.Vector3, out: THREE.Vector3): boolean {
+    let best = Infinity;
+    let found = false;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.active || e.pos.z > from.z - 20) continue;
+      const d = e.pos.distanceToSquared(from);
+      if (d < best && d < 260 * 260) {
+        best = d;
+        out.copy(e.pos);
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  private spawnEnemy(kind: EnemyKind): Enemy | null {
     let slot: Enemy | null = null;
     for (let i = 0; i < this.enemies.length; i++) {
       if (!this.enemies[i].active && this.enemies[i].kind === kind) {
@@ -2417,7 +2471,7 @@ export class CombatSystem {
         break;
       }
     }
-    if (!slot) return false;
+    if (!slot) return null;
 
     const tier = Math.max(0, this.wave - 1);
     const agilityScale = Math.min(1.7, 1 + tier * 0.08);
@@ -2473,7 +2527,7 @@ export class CombatSystem {
     );
     slot.group.position.copy(slot.pos);
     slot.group.visible = true;
-    return true;
+    return slot;
   }
 
   private fireEnemyLaser(origin: THREE.Vector3, playerPos: THREE.Vector3, speed: number, xOffset: number): void {

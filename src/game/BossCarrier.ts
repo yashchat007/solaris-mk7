@@ -837,6 +837,12 @@ export class BossCarrier {
     this.updateTurbineWorldPositions();
   }
 
+  /** Skips part of the cloud-deck descent (used by the scripted demo). */
+  public fastForwardEntry(progress: number): void {
+    if (!this.active) return;
+    this.entryProgress = Math.max(this.entryProgress, THREE.MathUtils.clamp(progress, 0, 1));
+  }
+
   public getAliveTurbineCount(): number {
     let count = 0;
     for (let i = 0; i < this.turbines.length; i++) {

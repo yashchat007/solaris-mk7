@@ -23,6 +23,25 @@ export class AudioEngine {
   private muted = false;
   private paused = false;
   private initialized = false;
+  private captureDest: MediaStreamAudioDestinationNode | null = null;
+
+  public isRunning(): boolean {
+    return !!this.ctx && this.ctx.state === 'running';
+  }
+
+  /** Taps the post-limiter mix for recording; null until the context is running. */
+  public getCaptureStream(): MediaStream | null {
+    if (!this.ctx || !this.compressor || this.ctx.state !== 'running') return null;
+    try {
+      if (!this.captureDest) {
+        this.captureDest = this.ctx.createMediaStreamDestination();
+        this.compressor.connect(this.captureDest);
+      }
+      return this.captureDest.stream;
+    } catch {
+      return null;
+    }
+  }
 
   public unlock(): void {
     if (this.initialized) {
@@ -1010,6 +1029,8 @@ export class AudioEngine {
     safeDisconnect(this.sfxGain);
     safeDisconnect(this.masterGain);
     safeDisconnect(this.compressor);
+    safeDisconnect(this.captureDest);
+    this.captureDest = null;
 
     this.jetSource = null;
     this.turbineOscA = null;

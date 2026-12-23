@@ -1335,3 +1335,96 @@ input[type='range']::-moz-range-thumb {
   color: var(--amber);
   font-weight: 700;
 }
+
+/* ---------------------------------------------------------------------------
+ * Scripted Demo Mode (?demo=1 / ?demo=1&record=1)
+ * ------------------------------------------------------------------------- */
+body.demo-active #start-overlay,
+body.demo-active .hud-layer,
+body.demo-active #hud,
+body.demo-active .speed-lines,
+body.demo-active .pause-overlay,
+body.demo-active .gameover-overlay,
+body.demo-active .game-over-overlay,
+body.demo-active .damage-vignette,
+body.demo-active .boost-vignette,
+body.demo-active #game-canvas {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+
+.demo-canvas {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  display: block;
+  background: #141218;
+  z-index: 900;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.72);
+}
+
+.demo-bar {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(14, 13, 18, 0.84);
+  border: 1px solid var(--hairline-strong);
+  backdrop-filter: blur(8px);
+  border-radius: 4px;
+}
+
+.demo-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--amber);
+  padding: 0 8px 0 4px;
+  white-space: nowrap;
+}
+
+.demo-btn {
+  appearance: none;
+  border: 1px solid var(--hairline-strong);
+  background: rgba(245, 239, 230, 0.08);
+  color: var(--ivory);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 6px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.demo-btn:hover:not(:disabled) {
+  background: rgba(245, 239, 230, 0.16);
+  border-color: var(--amber);
+}
+
+.demo-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.demo-btn-primary {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: #141218;
+}
+
+.demo-btn-primary:hover:not(:disabled) {
+  background: #f0bc73;
+  border-color: #f0bc73;
+}

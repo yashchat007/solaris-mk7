@@ -110,6 +110,24 @@ export interface BridgeObstacle {
   passed: boolean;
 }
 
+export interface DemoFrameHooks {
+  /** Runs the timeline before simulation; returns the simulation dt for this frame. */
+  beginFrame(realDt: number): number;
+  /** Runs after simulation and before render (camera override). */
+  afterUpdate(): void;
+  /** Runs right after the frame is rendered (compositing / encoding). */
+  afterRender(): void;
+}
+
+export interface DemoInput {
+  moveX: number;
+  moveY: number;
+  boost: boolean;
+  fire: boolean;
+  salvo: boolean;
+  aim: THREE.Vector3 | null;
+}
+
 export const WORLD_SPAN = 1400;
 export const WORLD_RECYCLE_Z = 170;
 export const CANYON_HALF_WIDTH = 42;
