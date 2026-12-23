@@ -1657,7 +1657,17 @@ export class ExoSuit {
     const vertCount = TRAIL_POINTS * 2;
     const positions = new Float32Array(vertCount * 3);
     const colors = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
     const indices: number[] = [];
+
+    for (let i = 0; i < TRAIL_POINTS; i++) {
+      const v = i / (TRAIL_POINTS - 1);
+      const uIdx = i * 4;
+      uvs[uIdx] = 0;
+      uvs[uIdx + 1] = v;
+      uvs[uIdx + 2] = 1;
+      uvs[uIdx + 3] = v;
+    }
 
     for (let i = 0; i < TRAIL_POINTS - 1; i++) {
       const a = i * 2;
@@ -1670,12 +1680,35 @@ export class ExoSuit {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
 
-    const mat = new THREE.MeshBasicMaterial({
-      vertexColors: true,
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uOpacity: { value: 0.28 },
+      },
+      vertexShader: /* glsl */ `
+        attribute vec3 color;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        void main() {
+          vUv = uv;
+          vColor = color;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vColor;
+        void main() {
+          float crossEdge = pow(max(0.0, sin(vUv.x * 3.14159265)), 1.6);
+          float noseSoft = smoothstep(0.0, 0.08, vUv.y);
+          float alpha = crossEdge * noseSoft * uOpacity;
+          gl_FragColor = vec4(vColor * alpha, alpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -2288,7 +2321,7 @@ export class ExoSuit {
           this.sideVec.set(1, 0, 0);
         }
 
-        const halfWidth = (1 - t) * 0.19 * (0.4 + 0.6 * this.trailIntensity);
+        const halfWidth = Math.pow(1 - t, 1.15) * 0.075 * (0.4 + 0.6 * this.trailIntensity);
         const pIdx = j * 6;
         c.positions[pIdx] = c.points[j].x + this.sideVec.x * halfWidth;
         c.positions[pIdx + 1] = c.points[j].y + this.sideVec.y * halfWidth;
@@ -2298,10 +2331,10 @@ export class ExoSuit {
         c.positions[pIdx + 4] = c.points[j].y - this.sideVec.y * halfWidth;
         c.positions[pIdx + 5] = c.points[j].z - this.sideVec.z * halfWidth;
 
-        const fade = Math.pow(1 - t, 1.8) * this.trailIntensity;
-        const r = 1.35 * fade;
-        const g = 1.65 * fade;
-        const b = 2.0 * fade;
+        const fade = Math.pow(1 - t, 2.6) * this.trailIntensity;
+        const r = 0.35 * fade;
+        const g = 0.72 * fade;
+        const b = 1.0 * fade;
         c.colors[pIdx] = r;
         c.colors[pIdx + 1] = g;
         c.colors[pIdx + 2] = b;
