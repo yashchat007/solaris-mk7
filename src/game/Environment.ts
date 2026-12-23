@@ -813,6 +813,26 @@ export class Environment {
     }
   }
 
+  /** Positions bridges deterministically for the scripted demo run. */
+  public demoConfigureBridges(): void {
+    const layout: [number, number][] = [
+      [-585, 23.0],
+      [-920, 20.0],
+      [-1240, 20.0],
+      [-1540, 20.0],
+      [-1840, 20.0],
+    ];
+    for (let i = 0; i < this.bridges.length && i < layout.length; i++) {
+      const br = this.bridges[i];
+      br.z = layout[i][0];
+      br.deckY = layout[i][1];
+      br.pylonTopY = br.deckY + 32;
+      br.passed = false;
+      br.underpassEligible = false;
+    }
+    this.syncInstances();
+  }
+
   public update(dt: number, forwardSpeed: number): void {
     this.elapsedTime += dt;
     const dz = forwardSpeed * dt;

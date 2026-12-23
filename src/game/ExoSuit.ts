@@ -610,6 +610,7 @@ export class ExoSuit {
   private readonly evolutionShellMat: THREE.MeshBasicMaterial;
   private readonly evolutionRingMat: THREE.MeshBasicMaterial;
   private evolutionTimer = 0;
+  private demoBloomSafe = false;
 
   // Tier 2 EMP Orbital Nova & Tier 3 Unibeam Overdrive visuals (pre-allocated)
   private readonly empDome: THREE.Mesh;
@@ -1815,6 +1816,17 @@ export class ExoSuit {
     this.evolutionTimer = 0.8;
   }
 
+  public setDemoBloomSafe(enabled: boolean): void {
+    this.demoBloomSafe = enabled;
+    if (enabled) {
+      this.evolutionShellMat.color.setRGB(1.45, 1.15, 0.55);
+      this.evolutionRingMat.color.setRGB(2.1, 1.65, 0.72);
+      this.unibeamCoreMat.color.setRGB(2.35, 2.05, 1.45);
+      this.unibeamOuterMat.color.setRGB(2.15, 1.05, 0.32);
+      this.unibeamFlareMat.color.setRGB(2.2, 1.55, 0.65);
+    }
+  }
+
   public triggerFireRecoil(side: 'left' | 'right'): void {
     if (side === 'left') this.leftRecoil = 1.0;
     else this.rightRecoil = 1.0;
@@ -1860,7 +1872,9 @@ export class ExoSuit {
     aimY = 0,
     ay = 0,
     barrelRollAngle = 0,
-    ultTier: SuitTier = 1
+    ultTier: SuitTier = 1,
+    demoHoverBlend = 0,
+    demoPitchOffset = 0
   ): void {
     this.time += dt;
     this.leftRecoil = Math.max(0, this.leftRecoil - dt * 5.8);
@@ -1884,10 +1898,10 @@ export class ExoSuit {
       this.evolutionShell.visible = active;
       this.evolutionRing.visible = active;
       this.evolutionShell.scale.setScalar(0.75 + ease * 3.8);
-      this.evolutionShellMat.opacity = Math.pow(1 - progress, 1.4) * 0.72;
+      this.evolutionShellMat.opacity = Math.pow(1 - progress, this.demoBloomSafe ? 1.5 : 1.4) * (this.demoBloomSafe ? 0.26 : 0.72);
       this.evolutionRing.scale.setScalar(0.6 + ease * 5.2);
       this.evolutionRing.rotation.set(Math.PI * 0.5 + progress * 0.65, 0, progress * 2.4);
-      this.evolutionRingMat.opacity = Math.pow(1 - progress, 1.2) * 0.92;
+      this.evolutionRingMat.opacity = Math.pow(1 - progress, 1.2) * (this.demoBloomSafe ? 0.78 : 0.92);
     } else {
       this.evolutionShell.visible = false;
       this.evolutionRing.visible = false;
@@ -2093,9 +2107,16 @@ export class ExoSuit {
 
       const combatPitch = -0.60 + climbTilt - this.crouchBlend * 0.25;
       const sonicPitch = -1.32 + climbTilt * 0.52;
-      const targetRotX = THREE.MathUtils.lerp(combatPitch, sonicPitch, this.afterburnerBlend);
-      const targetRotZ = bankTarget + airBuffetRoll;
-      const targetRotY = bankTarget * 0.24 - this.smoothAimX * 0.09;
+      let targetRotX = THREE.MathUtils.lerp(combatPitch, sonicPitch, this.afterburnerBlend) + demoPitchOffset;
+      let targetRotZ = bankTarget + airBuffetRoll;
+      let targetRotY = bankTarget * 0.24 - this.smoothAimX * 0.09;
+
+      const hv = THREE.MathUtils.clamp(demoHoverBlend, 0, 1);
+      if (hv > 0.001) {
+        targetRotX = THREE.MathUtils.lerp(targetRotX, 0.06, hv);
+        targetRotY = THREE.MathUtils.lerp(targetRotY, -0.14, hv);
+        targetRotZ = THREE.MathUtils.lerp(targetRotZ, 0, hv);
+      }
 
       this.stepSpringRot(dt, targetRotX, targetRotY, targetRotZ, 96, 15.6, 88, 15.0, 112, 16.8);
 
@@ -2104,9 +2125,9 @@ export class ExoSuit {
       // Head tracks aim offset smoothly and leans naturally into turns
       const baseHeadPitch = THREE.MathUtils.lerp(0.42, 0.96, this.afterburnerBlend);
       this.headGroup.rotation.set(
-        baseHeadPitch + this.smoothAimY * 0.24 - climbTilt * 0.3,
-        -this.smoothAimX * 0.34 - this.springRotZ * 0.22,
-        -this.springRotZ * 0.14
+        THREE.MathUtils.lerp(baseHeadPitch + this.smoothAimY * 0.24 - climbTilt * 0.3, 0.02, hv),
+        THREE.MathUtils.lerp(-this.smoothAimX * 0.34 - this.springRotZ * 0.22, 0.04, hv),
+        THREE.MathUtils.lerp(-this.springRotZ * 0.14, 0, hv)
       );
 
       // Dynamic limbs: counter-balancing arm swing, wrist lag, elbow flex, and boost tuck
@@ -2117,25 +2138,25 @@ export class ExoSuit {
       const forearmLag = THREE.MathUtils.clamp(this.velRotZ * 0.035, -0.18, 0.18);
 
       this.leftArmPivot.rotation.set(
-        baseArmX - armBankSwing + vertFlex * 0.7 + this.leftRecoil * 1.1,
-        -armBankSwing * 0.25,
-        -baseArmZ - Math.max(0, this.springRotZ * 0.16)
+        THREE.MathUtils.lerp(baseArmX - armBankSwing + vertFlex * 0.7 + this.leftRecoil * 1.1, -0.10, hv),
+        THREE.MathUtils.lerp(-armBankSwing * 0.25, 0.12, hv),
+        THREE.MathUtils.lerp(-baseArmZ - Math.max(0, this.springRotZ * 0.16), -0.34, hv)
       );
       this.leftForearmPivot.rotation.set(
-        THREE.MathUtils.lerp(0.24, 0.03, this.afterburnerBlend) + vertFlex * 0.65 + this.leftRecoil * 0.22,
+        THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.24, 0.03, this.afterburnerBlend) + vertFlex * 0.65 + this.leftRecoil * 0.22, 0.26, hv),
         0,
-        forearmLag
+        THREE.MathUtils.lerp(forearmLag, 0, hv)
       );
 
       this.rightArmPivot.rotation.set(
-        baseArmX + armBankSwing + vertFlex * 0.7 + this.rightRecoil * 1.1,
-        -armBankSwing * 0.25,
-        baseArmZ - Math.min(0, this.springRotZ * 0.16)
+        THREE.MathUtils.lerp(baseArmX + armBankSwing + vertFlex * 0.7 + this.rightRecoil * 1.1, -0.10, hv),
+        THREE.MathUtils.lerp(-armBankSwing * 0.25, -0.12, hv),
+        THREE.MathUtils.lerp(baseArmZ - Math.min(0, this.springRotZ * 0.16), 0.34, hv)
       );
       this.rightForearmPivot.rotation.set(
-        THREE.MathUtils.lerp(0.24, 0.03, this.afterburnerBlend) + vertFlex * 0.65 + this.rightRecoil * 0.22,
+        THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.24, 0.03, this.afterburnerBlend) + vertFlex * 0.65 + this.rightRecoil * 0.22, 0.26, hv),
         0,
-        forearmLag
+        THREE.MathUtils.lerp(forearmLag, 0, hv)
       );
 
       // Asymmetric trailing leg stagger & vertical flex
@@ -2144,14 +2165,14 @@ export class ExoSuit {
       const legClimbFlex = THREE.MathUtils.clamp(vy * 0.0045, -0.18, 0.22);
 
       this.leftLegPivot.rotation.set(
-        THREE.MathUtils.lerp(0.16, 0.01, this.afterburnerBlend) + this.crouchBlend * 0.45 + legStagger + legClimbFlex,
+        THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.16, 0.01, this.afterburnerBlend) + this.crouchBlend * 0.45 + legStagger + legClimbFlex, 0.05, hv),
         0,
-        -legSpread - Math.max(0, legStagger * 0.2)
+        THREE.MathUtils.lerp(-legSpread - Math.max(0, legStagger * 0.2), -0.09, hv)
       );
       this.rightLegPivot.rotation.set(
-        THREE.MathUtils.lerp(0.08, 0.01, this.afterburnerBlend) + this.crouchBlend * 0.35 - legStagger + legClimbFlex * 0.85,
+        THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.08, 0.01, this.afterburnerBlend) + this.crouchBlend * 0.35 - legStagger + legClimbFlex * 0.85, -0.05, hv),
         0,
-        legSpread - Math.min(0, legStagger * 0.2)
+        THREE.MathUtils.lerp(legSpread - Math.min(0, legStagger * 0.2), 0.09, hv)
       );
     }
 
@@ -2198,14 +2219,17 @@ export class ExoSuit {
       this.plumeMats[i].uniforms.uThrottle.value = throttle;
     }
 
+    const hoverPlume = THREE.MathUtils.clamp(demoHoverBlend, 0, 1);
     const idleScale = phase === 'start' ? 0.32 : 0.74;
-    const bootLen = (idleScale + this.afterburnerBlend * 1.48 + this.crouchBlend * (phase === 'launching' ? 0.95 : 0)) * flicker;
+    const rawBootLen = (idleScale + this.afterburnerBlend * 1.48 + this.crouchBlend * (phase === 'launching' ? 0.95 : 0)) * flicker;
+    const bootLen = Math.max(rawBootLen, hoverPlume * 0.95 * flicker);
     const bootRad = 0.85 + this.afterburnerBlend * 0.38;
     for (let i = 0; i < this.bootFlames.length; i++) {
       this.bootFlames[i].scale.set(bootRad, bootLen, bootRad);
     }
 
-    const palmBase = phase === 'start' ? 0.18 : ultActive ? 0.08 : 0.48;
+    const basePalm = phase === 'start' ? 0.18 : ultActive ? 0.08 : 0.48;
+    const palmBase = THREE.MathUtils.lerp(basePalm, 0.62, hoverPlume);
     for (let i = 0; i < this.palmFlames.length; i++) {
       const recoil = i === 0 ? this.leftRecoil : this.rightRecoil;
       const pLen = (palmBase + this.afterburnerBlend * 0.86 + recoil * 0.78) * flicker;

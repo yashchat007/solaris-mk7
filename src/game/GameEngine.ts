@@ -10,6 +10,7 @@ import { ExoSuit } from './ExoSuit';
 import { HudController } from './HudController';
 import { LaunchTunnel } from './LaunchTunnel';
 import {
+  BridgeObstacle,
   CANYON_HALF_WIDTH,
   GamePhase,
   GameSettings,
@@ -226,6 +227,11 @@ export class GameEngine {
   private demoAim: THREE.Vector3 | null = null;
   private demoMoveX = 0;
   private demoMoveY = 0;
+  private demoTargetX: number | null = null;
+  private demoTargetY: number | null = null;
+  private demoHoverPose = 0;
+  private demoPitchOffset = 0;
+  private demoSpeedOverride: number | null = null;
 
   constructor(canvas: HTMLCanvasElement, options: { demo?: { width: number; height: number } } = {}) {
     this.canvas = canvas;
@@ -293,12 +299,20 @@ export class GameEngine {
 
     if (this.settings.graphicsQuality !== 'low') {
       this.initComposerWithFallback(renderer, dpr);
+      if (this.demoSize && this.bloomPass) {
+        this.bloomPass.threshold = 0.96;
+        this.bloomPass.strength = 0.24;
+        this.bloomPass.radius = 0.24;
+      }
     }
 
     this.env = new Environment(this.scene);
     this.env.sunLight.castShadow = this.settings.graphicsQuality !== 'low';
     this.tunnel = new LaunchTunnel(this.scene);
     this.suit = new ExoSuit(this.scene);
+    if (this.demoSize) {
+      this.suit.setDemoBloomSafe(true);
+    }
     this.suit.root.position.copy(this.playerPos);
 
     this.combat = new CombatSystem(this.scene, {
@@ -1185,15 +1199,19 @@ export class GameEngine {
     // Ramp environment reflection smoothly from dark launch bay into golden-hour sky.
     const envBlend = THREE.MathUtils.smoothstep(p, 0.66, 0.86);
     this.scene.environmentIntensity = THREE.MathUtils.lerp(
-      BAY_ENV_INTENSITY,
-      SUNSET_ENV_INTENSITY,
+      this.demoSize ? 0.18 : BAY_ENV_INTENSITY,
+      this.demoSize ? 1.12 : SUNSET_ENV_INTENSITY,
       envBlend
     );
 
-    // Subtle iris exposure flash as the suit breaks through the tunnel exit into sunlight.
+    // Subtle iris exposure flash as the suit breaks through the tunnel exit into sunlight (disabled in demo to prevent whiteout).
     if (this.renderer) {
-      const flash = Math.exp(-Math.pow((p - 0.74) / 0.085, 2));
-      this.renderer.toneMappingExposure = BASE_EXPOSURE + flash * 0.33;
+      if (this.demoSize) {
+        this.renderer.toneMappingExposure = 1.02;
+      } else {
+        const flash = Math.exp(-Math.pow((p - 0.74) / 0.085, 2));
+        this.renderer.toneMappingExposure = BASE_EXPOSURE + flash * 0.33;
+      }
     }
 
     let tunnelScroll = 0;
@@ -1248,12 +1266,12 @@ export class GameEngine {
 
     if (p >= 1) {
       this.phase = 'playing';
-      this.scene.environmentIntensity = SUNSET_ENV_INTENSITY;
+      this.scene.environmentIntensity = this.demoSize ? 1.12 : SUNSET_ENV_INTENSITY;
       if (this.renderer) {
-        this.renderer.toneMappingExposure = BASE_EXPOSURE;
+        this.renderer.toneMappingExposure = this.demoSize ? 1.02 : BASE_EXPOSURE;
       }
       this.playerPos.set(0, TUNNEL_CENTER_Y - 1.3, 0);
-      this.combat.reset(true);
+      this.combat.reset(!this.demoSize);
     }
   }
 
@@ -1355,23 +1373,39 @@ export class GameEngine {
     }
 
     const agility = this.afterburnerActive ? 1.24 : this.ultActive ? 0.45 : 1.0;
-    const targetVx = this.barrelRollTimer > 0 ? this.barrelRollDir * 82 : moveX * 52 * agility;
-    const targetVy = moveY * 42 * agility;
+    let targetVx = this.barrelRollTimer > 0 ? this.barrelRollDir * 82 : moveX * 52 * agility;
+    let targetVy = moveY * 42 * agility;
+    if (this.demoSize && this.barrelRollTimer <= 0) {
+      if (this.demoTargetX !== null) {
+        targetVx = THREE.MathUtils.clamp((this.demoTargetX - this.playerPos.x) * 4.2, -58, 58);
+      }
+      if (this.demoTargetY !== null) {
+        targetVy = THREE.MathUtils.clamp((this.demoTargetY - this.playerPos.y) * 4.0, -48, 48);
+      }
+    }
     const accel = Math.min(1, dt * (this.barrelRollTimer > 0 ? 14 : 8.5));
     this.vx += (targetVx - this.vx) * accel;
     this.vy += (targetVy - this.vy) * accel;
     const ay = (this.vy - this.prevVy) / Math.max(dt, 0.001);
     this.prevVy = this.vy;
 
+    const maxAlt = this.demoSize ? 72 : MAX_ALT_Y;
     this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x + this.vx * dt, -CANYON_HALF_WIDTH, CANYON_HALF_WIDTH);
-    this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.vy * dt, MIN_ALT_Y, MAX_ALT_Y);
+    this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.vy * dt, MIN_ALT_Y, maxAlt);
     this.playerPos.z = THREE.MathUtils.lerp(this.playerPos.z, this.afterburnerActive ? -2.2 : 0, dt * 5);
 
     // Balanced cruise & controllable Shift boost (~1.58x cruise, FOV 65 -> 76, smooth ramp)
     const tierSpeedMult = this.suitTier >= 2 ? 1.1 : 1.0;
     const cruiseSpeed = 82 * tierSpeedMult;
     const boostSpeed = cruiseSpeed * 1.58;
-    const targetForward = this.ultActive ? 34 : this.afterburnerActive ? boostSpeed : cruiseSpeed;
+    const targetForward =
+      this.demoSize && this.demoSpeedOverride !== null
+        ? this.demoSpeedOverride
+        : this.ultActive
+          ? 34
+          : this.afterburnerActive
+            ? boostSpeed
+            : cruiseSpeed;
     this.forwardSpeed = THREE.MathUtils.lerp(this.forwardSpeed, targetForward, Math.min(1, dt * 3.4));
 
     const targetFov = this.ultActive
@@ -1403,7 +1437,9 @@ export class GameEngine {
       this.mouseNdcY,
       ay,
       barrelRollAngle,
-      this.ultTier
+      this.ultTier,
+      this.demoSize ? this.demoHoverPose : 0,
+      this.demoSize ? this.demoPitchOffset : 0
     );
     this.env.update(worldDt, this.forwardSpeed);
     if (this.tunnel.group.visible) {
@@ -1601,7 +1637,15 @@ export class GameEngine {
       this.fireCooldown = 0.115;
     }
 
-    this.combat.update(worldDt, this.playerPos, true, this.camera.quaternion, this.vx, this.vy);
+    this.combat.update(
+      worldDt,
+      this.playerPos,
+      true,
+      this.camera.quaternion,
+      this.vx,
+      this.vy,
+      Boolean(this.demoSize)
+    );
     this.audio.updateEngine(Math.min(1, this.forwardSpeed / 150), this.afterburnerActive, true);
 
     return { locked: false, reticleHover, screenX: 0, screenY: 0 };
@@ -1650,16 +1694,33 @@ export class GameEngine {
     this.keys.clear();
     this.demoMoveX = 0;
     this.demoMoveY = 0;
+    this.demoTargetX = null;
+    this.demoTargetY = null;
+    this.demoHoverPose = 0;
+    this.demoPitchOffset = 0;
+    this.demoSpeedOverride = null;
     this.demoAim = null;
     this.combat.reset(false);
     this.resetStats();
-    this.currentFov = 58;
+    this.env.demoConfigureBridges();
+    this.currentFov = 54;
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = 1.02;
+    }
     this.startLaunchSequence();
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = 1.02;
+    }
   }
 
   public demoSetInput(input: DemoInput): void {
     this.demoMoveX = THREE.MathUtils.clamp(input.moveX, -1, 1);
     this.demoMoveY = THREE.MathUtils.clamp(input.moveY, -1, 1);
+    this.demoTargetX = input.targetX ?? null;
+    this.demoTargetY = input.targetY ?? null;
+    this.demoHoverPose = input.hoverPose ?? 0;
+    this.demoPitchOffset = input.pitchOffset ?? 0;
+    this.demoSpeedOverride = input.speedOverride ?? null;
     const setKey = (code: string, on: boolean): void => {
       if (on) this.keys.add(code);
       else this.keys.delete(code);
@@ -1680,13 +1741,47 @@ export class GameEngine {
     this.suit.setTier(tier);
     this.suit.triggerEvolutionFlash();
     this.audio.playSuitEvolution();
-    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.36);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.24);
   }
 
-  public demoFireUltimate(): void {
+  public demoFireUltimate(durationOverride?: number): void {
     if (this.phase !== 'playing') return;
     this.ultCharge = 100;
     this.tryActivateUltimate();
+    if (durationOverride !== undefined && this.ultActive) {
+      this.ultDuration = durationOverride;
+    }
+  }
+
+  public demoFireSalvoAtActive(count: number): void {
+    if (this.phase !== 'playing') return;
+    const targets = this.combat.demoAcquireSalvoTargets(count);
+    if (targets.length === 0) return;
+    for (let i = 0; i < targets.length; i++) {
+      this.pendingMissiles.push({
+        target: targets[i],
+        side: i % 2 === 0 ? 'left' : 'right',
+        tier: Math.floor(i / 2),
+      });
+    }
+    this.pendingMissileTimer = 0;
+  }
+
+  public demoClearEnemies(): void {
+    this.combat.demoClearEnemies();
+  }
+
+  public demoGetBridges(): readonly BridgeObstacle[] {
+    return this.env.getBridges();
+  }
+
+  public demoGetActiveEnemies(out: THREE.Vector3[], maxCount: number): number {
+    return this.combat.demoGetActiveEnemies(out, maxCount);
+  }
+
+  public demoSetReactorChargeVisual(charge01: number): void {
+    const c = THREE.MathUtils.clamp(charge01, 0, 1);
+    this.shakeTrauma = Math.max(this.shakeTrauma, c * 0.16);
   }
 
   public demoSpawnEnemy(kind: 'drone' | 'turret', x: number, y: number, z: number, zTarget: number, calm = false): void {

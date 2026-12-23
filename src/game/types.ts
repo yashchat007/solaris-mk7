@@ -126,6 +126,11 @@ export interface DemoInput {
   fire: boolean;
   salvo: boolean;
   aim: THREE.Vector3 | null;
+  targetX?: number;
+  targetY?: number;
+  hoverPose?: number;
+  pitchOffset?: number;
+  speedOverride?: number;
 }
 
 export const WORLD_SPAN = 1400;

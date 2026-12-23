@@ -1576,7 +1576,8 @@ export class CombatSystem {
     activeCombat: boolean,
     cameraQuat?: THREE.Quaternion,
     playerVx = 0,
-    playerVy = 0
+    playerVy = 0,
+    suppressWaveDirector = false
   ): void {
     this.elapsed += dt;
     this.playerVelScratch.set(playerVx, playerVy, 0);
@@ -1608,7 +1609,7 @@ export class CombatSystem {
       if (this.enemies[i].active) activeEnemies++;
     }
 
-    if (activeCombat) {
+    if (activeCombat && !suppressWaveDirector) {
       if (this.waveSpawnRemaining > 0) {
         this.spawnTimer -= dt;
         const maxSimultaneous = this.boss.active ? 4 : Math.min(4 + this.wave, 11);
@@ -2461,6 +2462,63 @@ export class CombatSystem {
       }
     }
     return found;
+  }
+
+  /** Writes active enemy world positions sorted left-to-right by X (demo lock brackets). */
+  public demoGetActiveEnemies(out: THREE.Vector3[], maxCount: number): number {
+    let count = 0;
+    for (let i = 0; i < this.enemies.length && count < maxCount && count < out.length; i++) {
+      const e = this.enemies[i];
+      if (!e.active) continue;
+      out[count].copy(e.pos);
+      count++;
+    }
+    // Simple insertion sort by X (maxCount <= 12)
+    for (let i = 1; i < count; i++) {
+      const keyX = out[i].x;
+      const keyY = out[i].y;
+      const keyZ = out[i].z;
+      let j = i - 1;
+      while (j >= 0 && out[j].x > keyX) {
+        out[j + 1].copy(out[j]);
+        j--;
+      }
+      out[j + 1].set(keyX, keyY, keyZ);
+    }
+    return count;
+  }
+
+  /** Acquires up to maxCount active enemies sorted left-to-right (bypasses tier lock cap in demo). */
+  public demoAcquireSalvoTargets(maxCount: number): LockTargetRef[] {
+    const items: { index: number; x: number }[] = [];
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.active) continue;
+      items.push({ index: i, x: e.pos.x });
+    }
+    items.sort((a, b) => a.x - b.x);
+    const out: LockTargetRef[] = [];
+    for (let i = 0; i < items.length && i < maxCount; i++) {
+      out.push({ kind: 'enemy', index: items[i].index });
+    }
+    return out;
+  }
+
+  /** Clears active enemies and enemy bolts between demo acts without resetting the boss. */
+  public demoClearEnemies(): void {
+    for (let i = 0; i < this.enemies.length; i++) {
+      this.enemies[i].active = false;
+      this.enemies[i].group.visible = false;
+      this.enemies[i].hitFlash = 0;
+      this.enemies[i].ultTickCooldown = 0;
+      this.enemies[i].stunTimer = 0;
+      this.enemies[i].armorMat.emissiveIntensity = 0;
+    }
+    for (let i = 0; i < this.enemyBolts.length; i++) {
+      this.enemyBolts[i].active = false;
+      this.enemyBoltInst.setMatrixAt(i, ZERO_SCALE);
+    }
+    this.enemyBoltInst.instanceMatrix.needsUpdate = true;
   }
 
   private spawnEnemy(kind: EnemyKind): Enemy | null {
