@@ -1208,6 +1208,9 @@ export class GameEngine {
     if (this.renderer) {
       if (this.demoSize) {
         this.renderer.toneMappingExposure = 1.02;
+        if (this.bloomPass) {
+          this.bloomPass.strength = THREE.MathUtils.lerp(0.08, 0.24, THREE.MathUtils.smoothstep(p, 0.72, 1.0));
+        }
       } else {
         const flash = Math.exp(-Math.pow((p - 0.74) / 0.085, 2));
         this.renderer.toneMappingExposure = BASE_EXPOSURE + flash * 0.33;
@@ -1223,7 +1226,9 @@ export class GameEngine {
       tunnelScroll = 0;
       targetFov = 56 - k * 4;
       this.shakeTrauma = Math.max(this.shakeTrauma, 0.14 + k * 0.24);
-      this.combat.spawnLaunchExhaust(this.playerPos.x, this.playerPos.y - 0.8, this.playerPos.z, 2);
+      if (!this.demoSize) {
+        this.combat.spawnLaunchExhaust(this.playerPos.x, this.playerPos.y - 0.8, this.playerPos.z, 2);
+      }
       this.camera.position.set(
         (Math.random() - 0.5) * 0.08 * k,
         TUNNEL_CENTER_Y + 0.55 - k * 0.3,
@@ -1237,7 +1242,9 @@ export class GameEngine {
       tunnelScroll = this.forwardSpeed * 0.82;
       targetFov = THREE.MathUtils.lerp(66, 88, easeOut);
       this.shakeTrauma = Math.max(this.shakeTrauma, 0.38 * (1 - k * 0.45));
-      this.combat.spawnLaunchExhaust(this.playerPos.x, this.playerPos.y, this.playerPos.z, 3);
+      if (!this.demoSize) {
+        this.combat.spawnLaunchExhaust(this.playerPos.x, this.playerPos.y, this.playerPos.z, 3);
+      }
       this.camera.position.set(
         (Math.random() - 0.5) * 0.18,
         TUNNEL_CENTER_Y + 0.65 + easeOut * 1.2,
@@ -1269,6 +1276,9 @@ export class GameEngine {
       this.scene.environmentIntensity = this.demoSize ? 1.12 : SUNSET_ENV_INTENSITY;
       if (this.renderer) {
         this.renderer.toneMappingExposure = this.demoSize ? 1.02 : BASE_EXPOSURE;
+      }
+      if (this.demoSize && this.bloomPass) {
+        this.bloomPass.strength = 0.24;
       }
       this.playerPos.set(0, TUNNEL_CENTER_Y - 1.3, 0);
       this.combat.reset(!this.demoSize);

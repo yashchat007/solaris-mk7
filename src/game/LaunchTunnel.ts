@@ -159,28 +159,31 @@ export class LaunchTunnel {
     const floorTex = createTunnelPanelTextures(3, 16);
 
     const gunmetalMat = new THREE.MeshStandardMaterial({
-      color: 0x8d97a8,
+      color: 0x262c38,
       map: wallTex.map,
       roughnessMap: wallTex.roughnessMap,
       bumpMap: wallTex.bumpMap,
       bumpScale: 0.035,
       metalness: 0.84,
-      roughness: 0.52,
+      roughness: 0.62,
+      fog: false,
       side: THREE.BackSide,
     });
     const frameMat = new THREE.MeshStandardMaterial({
-      color: 0x171c25,
+      color: 0x12161f,
       metalness: 0.88,
-      roughness: 0.28,
+      roughness: 0.32,
+      fog: false,
     });
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x7b8596,
+      color: 0x202530,
       map: floorTex.map,
       roughnessMap: floorTex.roughnessMap,
       bumpMap: floorTex.bumpMap,
       bumpScale: 0.032,
       metalness: 0.82,
-      roughness: 0.56,
+      roughness: 0.66,
+      fog: false,
     });
 
     // Chamfered octagonal outer hull (viewed from inside)
@@ -283,12 +286,12 @@ export class LaunchTunnel {
     this.group.add(portalRing);
 
     // Subtle interior cool cyan point light so the suit silhouette gleams inside the tunnel
-    const interiorLight = new THREE.PointLight(0x4ae8ff, 38, 34, 1.5);
+    const interiorLight = new THREE.PointLight(0x4ae8ff, 16, 28, 1.6);
     interiorLight.position.set(0, -1.8, 3);
     this.group.add(interiorLight);
 
     // Warm rim bounce light near the exit aperture from the sunset sky outside
-    const exitRim = new THREE.PointLight(0xff9f56, 55, 42, 1.4);
+    const exitRim = new THREE.PointLight(0xff9f56, 22, 34, 1.5);
     exitRim.position.set(0, 1.5, -52);
     this.group.add(exitRim);
 
@@ -319,10 +322,10 @@ export class LaunchTunnel {
     }
 
     const railInt = activeLaunch
-      ? 1.7 + Math.sin(this.time * 24) * 0.25
-      : 1.0 + Math.sin(this.time * 2.8) * 0.15;
+      ? 1.05 + Math.sin(this.time * 24) * 0.14
+      : 0.85 + Math.sin(this.time * 2.8) * 0.12;
     this.sideStripMat.color.setRGB(0.20 * railInt, 0.78 * railInt, 0.92 * railInt);
-    this.portalGlowMat.color.setRGB(0.20 * railInt, 0.78 * railInt, 0.92 * railInt);
+    this.portalGlowMat.color.setRGB(0.16 * railInt, 0.64 * railInt, 0.78 * railInt);
 
     // Push tunnel backward once launch ignition reaches catapult stage
     if (speedScroll > 0 && this.group.visible) {

@@ -819,18 +819,8 @@ export class DemoDirector {
       return;
     }
 
-    // 1. Copy WebGL frame (tone down launch-bay exit glare during 0.0–1.9s to prevent whiteout)
-    if (t < 1.9) {
-      const tunnelDim = 1 - smoothstep(1.35, 1.9, t);
-      const brightness = (1 - tunnelDim * 0.34).toFixed(3);
-      const contrast = (1 + tunnelDim * 0.16).toFixed(3);
-      ctx.save();
-      ctx.filter = `brightness(${brightness}) contrast(${contrast})`;
-      ctx.drawImage(this.engine.getCanvas(), 0, 0, w, h);
-      ctx.restore();
-    } else {
-      ctx.drawImage(this.engine.getCanvas(), 0, 0, w, h);
-    }
+    // 1. Copy WebGL frame
+    ctx.drawImage(this.engine.getCanvas(), 0, 0, w, h);
 
     // 2. Subtle edge radial speed lines during launch burst
     if (t >= 1.2 && t <= 2.65) {
