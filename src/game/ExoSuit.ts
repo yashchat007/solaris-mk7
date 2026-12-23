@@ -857,26 +857,26 @@ export class ExoSuit {
 
     // Tier 3 Unibeam Overdrive multi-layer cannon beam
     this.unibeamCoreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(4.8, 4.3, 2.9),
+      color: new THREE.Color(2.0, 1.95, 1.65),
       transparent: true,
-      opacity: 0.98,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
     this.unibeamOuterMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(4.5, 1.85, 0.35),
+      color: new THREE.Color(1.65, 0.85, 0.25),
       transparent: true,
-      opacity: 0.76,
+      opacity: 0.3,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
       toneMapped: false,
     });
     this.unibeamFlareMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(5.0, 3.6, 1.5),
+      color: new THREE.Color(1.85, 1.45, 0.72),
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
@@ -1240,28 +1240,28 @@ export class ExoSuit {
     this.unibeamGroup.position.set(0, 0.72, -0.42);
     this.unibeamGroup.visible = false;
 
-    const coreGeo = new THREE.CylinderGeometry(0.85, 0.85, UNIBEAM_LENGTH, 14, 1, true);
+    const coreGeo = new THREE.CylinderGeometry(0.22, 0.34, UNIBEAM_LENGTH, 14, 1, true);
     coreGeo.rotateX(Math.PI / 2);
     coreGeo.translate(0, 0, -UNIBEAM_LENGTH * 0.5);
     const coreMesh = new THREE.Mesh(coreGeo, this.unibeamCoreMat);
     coreMesh.frustumCulled = false;
 
-    const outerGeo = new THREE.CylinderGeometry(2.1, 2.4, UNIBEAM_LENGTH, 16, 1, true);
+    const outerGeo = new THREE.CylinderGeometry(0.48, 0.82, UNIBEAM_LENGTH, 16, 1, true);
     outerGeo.rotateX(Math.PI / 2);
     outerGeo.translate(0, 0, -UNIBEAM_LENGTH * 0.5);
     const outerMesh = new THREE.Mesh(outerGeo, this.unibeamOuterMat);
     outerMesh.frustumCulled = false;
 
-    const flareOrb = new THREE.Mesh(new THREE.SphereGeometry(1.75, 14, 10), this.unibeamFlareMat);
-    flareOrb.position.set(0, 0, -0.45);
+    const flareOrb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 10), this.unibeamFlareMat);
+    flareOrb.position.set(0, 0, -0.25);
     flareOrb.frustumCulled = false;
 
     this.unibeamGroup.add(coreMesh, outerMesh, flareOrb);
 
-    const ringZ = [-1.4, -3.8, -6.8];
+    const ringZ = [-1.4, -4.2, -7.8];
     for (let i = 0; i < 3; i++) {
       const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(1.35 + i * 0.65, 0.14, 8, 24),
+        new THREE.TorusGeometry(0.42 + i * 0.16, 0.055, 8, 24),
         i === 0 ? this.unibeamCoreMat : this.unibeamFlareMat
       );
       ring.position.set(0, 0, ringZ[i]);
@@ -1821,9 +1821,9 @@ export class ExoSuit {
     if (enabled) {
       this.evolutionShellMat.color.setRGB(1.45, 1.15, 0.55);
       this.evolutionRingMat.color.setRGB(2.1, 1.65, 0.72);
-      this.unibeamCoreMat.color.setRGB(2.35, 2.05, 1.45);
-      this.unibeamOuterMat.color.setRGB(2.15, 1.05, 0.32);
-      this.unibeamFlareMat.color.setRGB(2.2, 1.55, 0.65);
+      this.unibeamCoreMat.color.setRGB(2.0, 1.95, 1.65);
+      this.unibeamOuterMat.color.setRGB(1.65, 0.85, 0.25);
+      this.unibeamFlareMat.color.setRGB(1.85, 1.45, 0.72);
     }
   }
 
@@ -2047,15 +2047,17 @@ export class ExoSuit {
 
         this.unibeamGroup.rotation.set(this.smoothAimY * 0.22, -this.smoothAimX * 0.28, 0);
         this.unibeamGroup.scale.set(pulse, pulse, 1);
-        this.unibeamCoreMat.opacity = 0.98 * env;
-        this.unibeamOuterMat.opacity = 0.76 * env;
-        this.unibeamFlareMat.opacity = 0.94 * env;
+        this.unibeamCoreMat.opacity = 0.95 * env;
+        this.unibeamOuterMat.opacity = 0.3 * env;
+        this.unibeamFlareMat.opacity = 0.78 * env;
 
         for (let i = 0; i < this.unibeamRings.length; i++) {
           const ring = this.unibeamRings[i];
-          const ringPulse = 0.92 + Math.sin(this.time * 48 - i * 1.4) * 0.14;
+          const travel = ((this.time * 26 + i * 9) % 27);
+          ring.position.z = -1.2 - travel;
+          const ringPulse = (0.88 + Math.sin(this.time * 48 - i * 1.4) * 0.12) * (1 + travel * 0.015);
           ring.scale.set(ringPulse, ringPulse, 1);
-          ring.rotation.z = this.time * (3.2 + i * 1.4) * (i % 2 === 0 ? 1 : -1);
+          ring.rotation.z = this.time * (3.6 + i * 1.4) * (i % 2 === 0 ? 1 : -1);
         }
       } else {
         // MK-VII Twin Sweep
