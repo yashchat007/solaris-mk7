@@ -821,7 +821,7 @@ export class BossCarrier {
     this.group.rotation.set(0, 0, 0);
     this.group.visible = true;
 
-    const turbineMaxHp = 18 + (this.encounterLevel - 1) * 5;
+    const turbineMaxHp = 24 + (this.encounterLevel - 1) * 8;
     for (let i = 0; i < this.turbines.length; i++) {
       const t = this.turbines[i];
       t.alive = true;
@@ -1034,7 +1034,9 @@ export class BossCarrier {
 
       this.flakCooldown -= dt;
       if (this.flakCooldown <= 0) {
-        this.flakCooldown = this.phase2 ? 0.85 + Math.random() * 0.42 : 1.35 + Math.random() * 0.58;
+        const levelRamp = (this.encounterLevel - 1) * 0.12;
+        const baseCd = this.phase2 ? 0.8 - levelRamp : 1.25 - levelRamp;
+        this.flakCooldown = Math.max(0.55, baseCd) + Math.random() * (this.phase2 ? 0.38 : 0.52);
         for (let i = 0; i < this.turrets.length; i++) {
           this.turrets[i].getWorldPosition(this.turretWorldPos);
           this.callbacks.onFireFlak(this.turretWorldPos, playerPos);
@@ -1076,7 +1078,7 @@ export class BossCarrier {
           this.broadsideBeamMat.opacity = Math.sin(sweepP * Math.PI) * 0.92;
           if (this.beamTimer <= 0) {
             this.beamState = 'idle';
-            this.beamTimer = 3.6 + Math.random() * 1.1;
+            this.beamTimer = Math.max(2.4, 3.4 - (this.encounterLevel - 1) * 0.3) + Math.random() * 0.9;
             this.broadsideBeam.visible = false;
             this.broadsideChargeOrb.visible = false;
           }

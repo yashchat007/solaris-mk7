@@ -1238,10 +1238,10 @@ export class CombatSystem {
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.active || e.ultTickCooldown > 0) continue;
-      if (isHitByBeams(e.pos, e.hitRadius + 1.45)) {
-        e.ultTickCooldown = 0.22;
+      if (isHitByBeams(e.pos, e.hitRadius + 7.5)) {
+        e.ultTickCooldown = 0.18;
         this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 10, 4.0, 1.1, 2.2);
-        this.damageEnemy(e, e.pos, 2, false);
+        this.damageEnemy(e, e.pos, 3, false);
       }
     }
 
@@ -1249,12 +1249,12 @@ export class CombatSystem {
       for (let i = 0; i < this.boss.turbines.length; i++) {
         const t = this.boss.turbines[i];
         if (!t.alive || this.turbineUltCooldowns[i] > 0) continue;
-        if (isHitByBeams(t.worldPos, 5.4)) {
-          this.turbineUltCooldowns[i] = 0.24;
+        if (isHitByBeams(t.worldPos, 9.5)) {
+          this.turbineUltCooldowns[i] = 0.2;
           this.callbacks.onHitMarker();
           this.spawnImpactSparks(t.worldPos.x, t.worldPos.y, t.worldPos.z, 12, 4.2, 1.3, 2.5);
-          this.boss.damageTurbine(t, 1);
-          this.callbacks.onScore(60, false);
+          this.boss.damageTurbine(t, 2);
+          this.callbacks.onScore(75, false);
         }
       }
     }
@@ -1287,12 +1287,12 @@ export class CombatSystem {
       this.enemyBoltInst.instanceMatrix.needsUpdate = true;
     }
 
-    const enemyRadiusSq = 155 * 155;
+    const enemyRadiusSq = 210 * 210;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.active) continue;
       if (e.pos.distanceToSquared(playerPos) <= enemyRadiusSq) {
-        const dmg = e.kind === 'drone' ? 4 : 3;
+        const dmg = e.kind === 'drone' ? 6 : 5;
         this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 10, 0.85, 2.9, 4.6);
         this.damageEnemy(e, e.pos, dmg, false);
         if (e.active) {
@@ -1308,8 +1308,8 @@ export class CombatSystem {
         if (!t.alive) continue;
         this.callbacks.onHitMarker();
         this.spawnImpactSparks(t.worldPos.x, t.worldPos.y, t.worldPos.z, 14, 0.85, 2.9, 4.6);
-        this.boss.damageTurbine(t, 2);
-        this.callbacks.onScore(80, false);
+        this.boss.damageTurbine(t, 4);
+        this.callbacks.onScore(100, false);
       }
     }
 
@@ -1358,10 +1358,10 @@ export class CombatSystem {
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.active || e.ultTickCooldown > 0) continue;
-      if (isHitByBeam(e.pos, e.hitRadius + 6.2)) {
+      if (isHitByBeam(e.pos, e.hitRadius + 6.5)) {
         e.ultTickCooldown = 0.10;
         this.spawnImpactSparks(e.pos.x, e.pos.y, e.pos.z, 12, 4.8, 3.9, 1.9);
-        this.damageEnemy(e, e.pos, 4, false);
+        this.damageEnemy(e, e.pos, 5, false);
       }
     }
 
@@ -1369,12 +1369,12 @@ export class CombatSystem {
       for (let i = 0; i < this.boss.turbines.length; i++) {
         const t = this.boss.turbines[i];
         if (!t.alive || this.turbineUltCooldowns[i] > 0) continue;
-        if (isHitByBeam(t.worldPos, 7.8)) {
+        if (isHitByBeam(t.worldPos, 8.2)) {
           this.turbineUltCooldowns[i] = 0.14;
           this.callbacks.onHitMarker();
           this.spawnImpactSparks(t.worldPos.x, t.worldPos.y, t.worldPos.z, 14, 4.8, 3.1, 0.9);
-          this.boss.damageTurbine(t, 2);
-          this.callbacks.onScore(90, false);
+          this.boss.damageTurbine(t, 3);
+          this.callbacks.onScore(110, false);
         }
       }
     }
@@ -2420,14 +2420,14 @@ export class CombatSystem {
     if (!slot) return false;
 
     const tier = Math.max(0, this.wave - 1);
-    const agilityScale = Math.min(1.5, 1 + tier * 0.06);
+    const agilityScale = Math.min(1.7, 1 + tier * 0.08);
     const basePoints = kind === 'drone' ? 200 : 450;
 
     slot.active = true;
     slot.maxHp =
       kind === 'drone'
-        ? Math.min(6, 2 + Math.floor(tier / 2))
-        : Math.min(12, 5 + Math.floor(tier / 2));
+        ? Math.min(8, 2 + Math.floor(tier * 0.75))
+        : Math.min(16, 5 + tier);
     slot.hp = slot.maxHp;
     slot.points = Math.round(basePoints * (1 + tier * 0.12));
     slot.hitFlash = 0;
@@ -2443,7 +2443,7 @@ export class CombatSystem {
     slot.jinkOffset = 0;
     slot.exhaustTimer = 0;
     slot.zTarget = kind === 'drone' ? -55 - Math.random() * 75 : -88 - Math.random() * 88;
-    slot.fireCooldown = Math.max(0.85, 1.55 - tier * 0.065) + Math.random() * 1.15;
+    slot.fireCooldown = Math.max(0.7, 1.5 - tier * 0.08) + Math.random() * 1.1;
 
     if (tier >= 1) {
       const heat = Math.min(1, tier * 0.16);

@@ -1522,7 +1522,7 @@ export class GameEngine {
       this.suit.root.updateMatrixWorld(true);
       if (this.ultTier === 1) {
         this.suit.getUltBeamRays(this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
-        this.combat.applyUltimateSweep(worldDt, this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
+        this.combat.applyUltimateSweep(dt, this.beamOriginL, this.beamDirL, this.beamOriginR, this.beamDirR);
       } else if (this.ultTier === 3) {
         this.suit.aimUnibeamAt(this.aimPoint);
         this.suit.getUnibeamRay(this.beamOriginL, this.beamDirL);
