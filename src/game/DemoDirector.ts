@@ -57,6 +57,8 @@ export class DemoDirector {
   private readonly autoRecord: boolean;
   private readonly compositeCanvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly titleCanvas: HTMLCanvasElement;
+  private readonly titleCtx: CanvasRenderingContext2D | null;
   private readonly uiRoot: HTMLDivElement;
   private readonly statusEl: HTMLSpanElement;
   private readonly downloadBtn: HTMLButtonElement;
@@ -107,6 +109,11 @@ export class DemoDirector {
       throw new Error('Could not create 2D compositor canvas for demo mode.');
     }
     this.ctx = ctx;
+
+    this.titleCanvas = document.createElement('canvas');
+    this.titleCanvas.width = 720;
+    this.titleCanvas.height = 160;
+    this.titleCtx = this.titleCanvas.getContext('2d');
 
     // Minimal floating control bar (outside the recorded canvas)
     this.uiRoot = document.createElement('div');
@@ -728,32 +735,50 @@ export class DemoDirector {
     ctx.fillStyle = 'rgba(227, 169, 90, 0.85)';
     ctx.fillRect(w * 0.5 - ruleHalfW, h * 0.5 + 24, ruleHalfW * 2, 1.5);
 
-    // SOLARIS slam: 1.12x -> 1.0x
+    // SOLARIS slam: 1.12x -> 1.0x (metallic light-sweep strictly clipped to text on offscreen canvas)
     const slamP = easeOutCubic(Math.min(1, lt / 0.38));
     const scale = THREE.MathUtils.lerp(1.12, 1.0, slamP);
 
-    ctx.save();
-    ctx.translate(w * 0.5, h * 0.5 - 26);
-    ctx.scale(scale, scale);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '700 108px "Chakra Petch", system-ui, sans-serif';
-    ctx.fillStyle = '#f5efe6';
-    ctx.fillText('SOLARIS', 0, 0);
+    if (this.titleCtx) {
+      const tc = this.titleCtx;
+      tc.save();
+      tc.globalCompositeOperation = 'source-over';
+      tc.clearRect(0, 0, 720, 160);
+      tc.textAlign = 'center';
+      tc.textBaseline = 'middle';
+      tc.font = '700 108px "Chakra Petch", system-ui, sans-serif';
+      tc.fillStyle = '#f5efe6';
+      tc.fillText('SOLARIS', 360, 80);
 
-    // Subtle metallic light-sweep glint clipped over the letters
-    if (lt >= 0.25 && lt <= 1.25) {
-      const sweepU = (lt - 0.25) / 1.0;
-      const sx = THREE.MathUtils.lerp(-340, 340, easeInOutCubic(sweepU));
-      const glint = ctx.createLinearGradient(sx - 90, -50, sx + 90, 50);
-      glint.addColorStop(0, 'rgba(255, 232, 188, 0)');
-      glint.addColorStop(0.5, 'rgba(255, 236, 198, 0.65)');
-      glint.addColorStop(1, 'rgba(255, 232, 188, 0)');
-      ctx.globalCompositeOperation = 'source-atop';
-      ctx.fillStyle = glint;
-      ctx.fillRect(-360, -80, 720, 160);
+      if (lt >= 0.25 && lt <= 1.25) {
+        const sweepU = (lt - 0.25) / 1.0;
+        const sx = THREE.MathUtils.lerp(40, 680, easeInOutCubic(sweepU));
+        const glint = tc.createLinearGradient(sx - 85, 25, sx + 85, 135);
+        glint.addColorStop(0, 'rgba(255, 232, 188, 0)');
+        glint.addColorStop(0.5, 'rgba(255, 238, 200, 0.72)');
+        glint.addColorStop(1, 'rgba(255, 232, 188, 0)');
+        tc.globalCompositeOperation = 'source-atop';
+        tc.fillStyle = glint;
+        tc.fillRect(0, 0, 720, 160);
+      }
+      tc.restore();
+
+      ctx.save();
+      ctx.translate(w * 0.5, h * 0.5 - 26);
+      ctx.scale(scale, scale);
+      ctx.drawImage(this.titleCanvas, -360, -80);
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.translate(w * 0.5, h * 0.5 - 26);
+      ctx.scale(scale, scale);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 108px "Chakra Petch", system-ui, sans-serif';
+      ctx.fillStyle = '#f5efe6';
+      ctx.fillText('SOLARIS', 0, 0);
+      ctx.restore();
     }
-    ctx.restore();
 
     // Subtitle & URL slide up cleanly underneath
     if (lt >= 0.45) {
@@ -794,8 +819,18 @@ export class DemoDirector {
       return;
     }
 
-    // 1. Copy WebGL frame
-    ctx.drawImage(this.engine.getCanvas(), 0, 0, w, h);
+    // 1. Copy WebGL frame (tone down launch-bay exit glare during 0.0–1.9s to prevent whiteout)
+    if (t < 1.9) {
+      const tunnelDim = 1 - smoothstep(1.35, 1.9, t);
+      const brightness = (1 - tunnelDim * 0.34).toFixed(3);
+      const contrast = (1 + tunnelDim * 0.16).toFixed(3);
+      ctx.save();
+      ctx.filter = `brightness(${brightness}) contrast(${contrast})`;
+      ctx.drawImage(this.engine.getCanvas(), 0, 0, w, h);
+      ctx.restore();
+    } else {
+      ctx.drawImage(this.engine.getCanvas(), 0, 0, w, h);
+    }
 
     // 2. Subtle edge radial speed lines during launch burst
     if (t >= 1.2 && t <= 2.65) {
