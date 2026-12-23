@@ -4,10 +4,10 @@ import { createDemoRecorder, DemoRecorderSink, DemoRecording } from './DemoRecor
 import { DemoFrameHooks } from './types';
 
 export const DEMO_DURATION = 20.0;
-export const DEMO_WIDTH = 1280;
-export const DEMO_HEIGHT = 720;
+export const DEMO_WIDTH = 1920;
+export const DEMO_HEIGHT = 1080;
 const DEMO_FPS = 60;
-const LETTERBOX_H = 43; // ~6% top & bottom cinemascope bars
+const LETTERBOX_H = 65; // ~6% top & bottom cinemascope bars
 
 interface ActCaption {
   start: number;
@@ -111,8 +111,8 @@ export class DemoDirector {
     this.ctx = ctx;
 
     this.titleCanvas = document.createElement('canvas');
-    this.titleCanvas.width = 720;
-    this.titleCanvas.height = 160;
+    this.titleCanvas.width = 1080;
+    this.titleCanvas.height = 240;
     this.titleCtx = this.titleCanvas.getContext('2d');
 
     // Minimal floating control bar (outside the recorded canvas)
@@ -639,12 +639,12 @@ export class DemoDirector {
     ctx.save();
     ctx.globalAlpha = alpha * 0.34;
     ctx.strokeStyle = 'rgba(240, 248, 255, 0.85)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2.2;
 
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + Math.sin(this.elapsed * 9 + i * 2.3) * 0.04;
-      const rIn = 340 + ((i * 53 + this.elapsed * 420) % 140);
-      const rOut = 760;
+      const rIn = 510 + ((i * 80 + this.elapsed * 630) % 210);
+      const rOut = 1140;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn * 0.62);
       ctx.lineTo(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut * 0.62);
@@ -663,7 +663,7 @@ export class DemoDirector {
     const fadeOut = t > 6.92 ? 1 - smoothstep(6.92, 7.22, t) : 1;
 
     ctx.save();
-    ctx.font = '600 11px "JetBrains Mono", ui-monospace, monospace';
+    ctx.font = '600 16px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
 
@@ -678,11 +678,11 @@ export class DemoDirector {
 
       const sx = (this.projScratch.x * 0.5 + 0.5) * DEMO_WIDTH;
       const sy = (-this.projScratch.y * 0.5 + 0.5) * DEMO_HEIGHT;
-      if (sx < 40 || sx > DEMO_WIDTH - 40 || sy < LETTERBOX_H + 20 || sy > DEMO_HEIGHT - LETTERBOX_H - 20) continue;
+      if (sx < 60 || sx > DEMO_WIDTH - 60 || sy < LETTERBOX_H + 30 || sy > DEMO_HEIGHT - LETTERBOX_H - 30) continue;
 
-      const size = THREE.MathUtils.lerp(42, 20, snap);
+      const size = THREE.MathUtils.lerp(63, 30, snap);
       const half = size * 0.5;
-      const corner = 7;
+      const corner = 10;
 
       ctx.save();
       ctx.globalAlpha = fadeOut * Math.min(1, local / 0.08);
@@ -690,7 +690,7 @@ export class DemoDirector {
       ctx.rotate((1 - snap) * 0.55 + Math.PI * 0.25);
 
       ctx.strokeStyle = local < 0.16 ? '#fff2cf' : '#e3a95a';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.6;
 
       // 4 crisp corner ticks forming a diamond lock bracket
       ctx.beginPath();
@@ -722,7 +722,7 @@ export class DemoDirector {
     ctx.fillStyle = '#0c0a12';
     ctx.fillRect(0, 0, w, h);
 
-    const glow = ctx.createRadialGradient(w * 0.5, h * 0.48, 20, w * 0.5, h * 0.48, 520);
+    const glow = ctx.createRadialGradient(w * 0.5, h * 0.48, 30, w * 0.5, h * 0.48, 780);
     glow.addColorStop(0, 'rgba(227, 152, 68, 0.22)');
     glow.addColorStop(0.45, 'rgba(138, 72, 36, 0.10)');
     glow.addColorStop(1, 'rgba(12, 10, 18, 0)');
@@ -731,9 +731,9 @@ export class DemoDirector {
 
     // Hairline amber rule zipping outward from center
     const ruleP = easeOutCubic(Math.min(1, lt / 0.36));
-    const ruleHalfW = ruleP * 240;
+    const ruleHalfW = ruleP * 360;
     ctx.fillStyle = 'rgba(227, 169, 90, 0.85)';
-    ctx.fillRect(w * 0.5 - ruleHalfW, h * 0.5 + 24, ruleHalfW * 2, 1.5);
+    ctx.fillRect(w * 0.5 - ruleHalfW, h * 0.5 + 36, ruleHalfW * 2, 2.2);
 
     // SOLARIS slam: 1.12x -> 1.0x (metallic light-sweep strictly clipped to text on offscreen canvas)
     const slamP = easeOutCubic(Math.min(1, lt / 0.38));
@@ -743,38 +743,38 @@ export class DemoDirector {
       const tc = this.titleCtx;
       tc.save();
       tc.globalCompositeOperation = 'source-over';
-      tc.clearRect(0, 0, 720, 160);
+      tc.clearRect(0, 0, 1080, 240);
       tc.textAlign = 'center';
       tc.textBaseline = 'middle';
-      tc.font = '700 108px "Chakra Petch", system-ui, sans-serif';
+      tc.font = '700 162px "Chakra Petch", system-ui, sans-serif';
       tc.fillStyle = '#f5efe6';
-      tc.fillText('SOLARIS', 360, 80);
+      tc.fillText('SOLARIS', 540, 120);
 
       if (lt >= 0.25 && lt <= 1.25) {
         const sweepU = (lt - 0.25) / 1.0;
-        const sx = THREE.MathUtils.lerp(40, 680, easeInOutCubic(sweepU));
-        const glint = tc.createLinearGradient(sx - 85, 25, sx + 85, 135);
+        const sx = THREE.MathUtils.lerp(60, 1020, easeInOutCubic(sweepU));
+        const glint = tc.createLinearGradient(sx - 128, 38, sx + 128, 202);
         glint.addColorStop(0, 'rgba(255, 232, 188, 0)');
         glint.addColorStop(0.5, 'rgba(255, 238, 200, 0.72)');
         glint.addColorStop(1, 'rgba(255, 232, 188, 0)');
         tc.globalCompositeOperation = 'source-atop';
         tc.fillStyle = glint;
-        tc.fillRect(0, 0, 720, 160);
+        tc.fillRect(0, 0, 1080, 240);
       }
       tc.restore();
 
       ctx.save();
-      ctx.translate(w * 0.5, h * 0.5 - 26);
+      ctx.translate(w * 0.5, h * 0.5 - 39);
       ctx.scale(scale, scale);
-      ctx.drawImage(this.titleCanvas, -360, -80);
+      ctx.drawImage(this.titleCanvas, -540, -120);
       ctx.restore();
     } else {
       ctx.save();
-      ctx.translate(w * 0.5, h * 0.5 - 26);
+      ctx.translate(w * 0.5, h * 0.5 - 39);
       ctx.scale(scale, scale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '700 108px "Chakra Petch", system-ui, sans-serif';
+      ctx.font = '700 162px "Chakra Petch", system-ui, sans-serif';
       ctx.fillStyle = '#f5efe6';
       ctx.fillText('SOLARIS', 0, 0);
       ctx.restore();
@@ -783,19 +783,19 @@ export class DemoDirector {
     // Subtitle & URL slide up cleanly underneath
     if (lt >= 0.45) {
       const subU = easeOutCubic(Math.min(1, (lt - 0.45) / 0.42));
-      const subY = (1 - subU) * 14;
+      const subY = (1 - subU) * 21;
       ctx.save();
       ctx.globalAlpha = subU;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      ctx.font = '500 19px "Chakra Petch", system-ui, sans-serif';
+      ctx.font = '500 28px "Chakra Petch", system-ui, sans-serif';
       ctx.fillStyle = 'rgba(245, 239, 230, 0.82)';
-      ctx.fillText('PLAY IN BROWSER  ·  NO INSTALL', w * 0.5, h * 0.5 + 58 + subY);
+      ctx.fillText('PLAY IN BROWSER  ·  NO INSTALL', w * 0.5, h * 0.5 + 87 + subY);
 
-      ctx.font = '500 18px "JetBrains Mono", ui-monospace, monospace';
+      ctx.font = '500 27px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillStyle = '#e3a95a';
-      ctx.fillText('solaris-mk7.vercel.app', w * 0.5, h * 0.5 + 92 + subY);
+      ctx.fillText('solaris-mk7.vercel.app', w * 0.5, h * 0.5 + 138 + subY);
       ctx.restore();
     }
 
@@ -832,11 +832,11 @@ export class DemoDirector {
     this.drawSalvoLockBrackets(t);
 
     // 4. Subtle bottom gradient scrim above lower letterbox bar for crisp caption contrast
-    const botGrad = ctx.createLinearGradient(0, h - LETTERBOX_H - 130, 0, h - LETTERBOX_H);
+    const botGrad = ctx.createLinearGradient(0, h - LETTERBOX_H - 195, 0, h - LETTERBOX_H);
     botGrad.addColorStop(0, 'rgba(10, 9, 14, 0)');
     botGrad.addColorStop(1, 'rgba(10, 9, 14, 0.48)');
     ctx.fillStyle = botGrad;
-    ctx.fillRect(0, h - LETTERBOX_H - 130, w, 130);
+    ctx.fillRect(0, h - LETTERBOX_H - 195, w, 195);
 
     // 5. Opening fade-in (0.0 – 0.38s)
     if (t < 0.38) {
@@ -857,22 +857,22 @@ export class DemoDirector {
       const fadeIn = smoothstep(c.start, c.start + 0.22, t);
       const fadeOut = 1 - smoothstep(c.end - 0.22, c.end, t);
       const alpha = fadeIn * fadeOut;
-      const slide = (1 - fadeIn) * 10;
+      const slide = (1 - fadeIn) * 15;
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      const x = 44;
-      const y = h - LETTERBOX_H - 22 + slide;
+      const x = 66;
+      const y = h - LETTERBOX_H - 33 + slide;
 
       ctx.fillStyle = '#e3a95a';
-      ctx.fillRect(x, y - 16, 2.5, 17);
+      ctx.fillRect(x, y - 24, 3.5, 25);
 
-      ctx.font = '600 16px "JetBrains Mono", ui-monospace, monospace';
+      ctx.font = '600 24px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillStyle = 'rgba(245, 239, 230, 0.94)';
       ctx.textBaseline = 'alphabetic';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
-      ctx.shadowBlur = 8;
-      ctx.fillText(c.text, x + 13, y - 1);
+      ctx.shadowBlur = 12;
+      ctx.fillText(c.text, x + 20, y - 1);
       ctx.restore();
     }
   }

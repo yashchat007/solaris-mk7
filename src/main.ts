@@ -9,7 +9,7 @@ if (canvas) {
 
   const engine = new GameEngine(
     canvas,
-    demoMode ? { demo: { width: 1280, height: 720 } } : {}
+    demoMode ? { demo: { width: 1920, height: 1080 } } : {}
   );
 
   let disposeDemo: (() => void) | null = null;

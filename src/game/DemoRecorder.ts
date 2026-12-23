@@ -28,7 +28,13 @@ export interface DemoRecorderSink {
   dispose(): void;
 }
 
-const NATIVE_MP4_TYPES = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4'];
+const NATIVE_MP4_TYPES = [
+  'video/mp4;codecs=avc1.640028',
+  'video/mp4;codecs=avc1.4d0028',
+  'video/mp4;codecs=avc1.42E01E',
+  'video/mp4;codecs=avc1',
+  'video/mp4',
+];
 const WEBM_TYPES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
 
 function isRecorderTypeSupported(type: string): boolean {
@@ -82,7 +88,7 @@ class MediaRecorderSink implements DemoRecorderSink {
     }
     this.recorder = new MediaRecorder(this.stream, {
       mimeType: type,
-      videoBitsPerSecond: 10_000_000,
+      videoBitsPerSecond: 20_000_000,
       audioBitsPerSecond: this.hasAudio ? 160_000 : undefined,
     });
     this.recorder.ondataavailable = (e: BlobEvent): void => {
@@ -232,7 +238,7 @@ async function pickWebCodecsConfig(width: number, height: number, fps: number): 
       codec: codecs[i],
       width,
       height,
-      bitrate: 10_000_000,
+      bitrate: 20_000_000,
       framerate: fps,
       avc: { format: 'avc' },
     };
